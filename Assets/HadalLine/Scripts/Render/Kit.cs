@@ -162,20 +162,18 @@ namespace HadalLine
                     case "skin": { float k = .52f + b * .22f; c = new Color(k * .88f, k * .98f, k * .95f); if (a > .58f) c *= .72f; break; }
                     case "suit": { float k = .13f + b * .14f; c = new Color(k * 1.25f, k * 1.1f, k * .75f); if (x % 16 < 1) c *= .6f; break; }
                     case "bone": { float k = .55f + b * .26f; c = new Color(k, k * .96f, k * .82f); if (a > .6f) c *= .62f; break; }
-                    case "wood": { float k = .17f + Tile(u, v * .2f, 16, 8) * .14f; c = new Color(k * 1.35f, k * .95f, k * .6f); if (y % 16 < 1) c *= .4f; break; }
-                    case "wall": { float k = .30f + b * .08f; c = new Color(k * .9f, k * .98f, k * .85f); if (y < 24) c = c * new Color(.55f, .7f, .68f); if (y == 24) c *= .5f; c = Color.Lerp(c, new Color(.2f, .11f, .06f), Mathf.Clamp01((g - .57f) * 5)); if (x == 0) c *= .6f; break; }
-                    case "floor": { float k = .15f + b * .08f; c = new Color(k, k, k); if ((x / 4 + y / 4) % 2 == 0 && x % 4 > 0 && y % 4 > 0) c *= 1.5f; if (g > .56f) c *= .6f; break; }
+                    case "shark": { float k = .30f + a * .22f + (b - .5f) * .12f; c = new Color(k * .92f, k, k * 1.06f); float scar = Mathf.Abs(Tile(u, v, 4, 67) - .5f); if (scar < .012f) c *= 1.7f; if (b > .68f) c *= .75f; break; }
+                    case "squid": { float k = .20f + a * .30f; c = new Color(k * 1.5f, k * .55f, k * .62f); if (Tile(u, v, 26, 71) > .60f) c = new Color(.42f, .10f, .12f); if (g < .42f) c = Color.Lerp(c, new Color(.62f, .50f, .48f), .5f); break; }
+                    case "brass": { float k = .30f + b * .22f; c = new Color(k * 1.25f, k * .95f, k * .48f); c = Color.Lerp(c, new Color(.12f, .30f, .24f), Mathf.Clamp01((g - .47f) * 6)); if (a > .62f) c *= .6f; break; }
+                    case "canvas": { float k = .30f + b * .16f; c = new Color(k * 1.05f, k * .98f, k * .8f); if (x % 4 == 0 || y % 4 == 0) c *= .85f; if (y % 32 < 2) c *= .5f; c = Color.Lerp(c, new Color(.10f, .13f, .09f), Mathf.Clamp01((g - .52f) * 5)); break; }
                     case "water": { float k = Mathf.Abs(Tile(u, v, 7, 31) - .5f); c = new Color(.20f, .34f, .33f) * (k < .03f ? 1.25f : .62f + a * .5f + b * .15f); c.a = .72f; break; }
                     case "jet": { float k = .35f + Tile(u, v * .25f, 22, 3) * .9f; c = new Color(k, k, k, Mathf.Clamp01(k * 1.1f - .25f)); break; }
-                    case "rain": { float k = Mathf.Pow(Tile(u, v * .16f, 26, 44), 5) * 2.6f; c = new Color(k, k, k, k); break; }
                     case "spark": { float d = Mathf.Clamp01(1 - 2 * new Vector2(u - .5f, v - .5f).magnitude); c = Color.white * (d * d); c.a = d; break; }
-                    case "beam": { float k = v * v; c = new Color(k, k, k, k); break; }
-                    case "sea": { float k = .03f + Mathf.Clamp01(a - .45f) * .3f; c = new Color(k * .7f, k, k * 1.15f); break; }
                     case "warn": { bool s = (x + y) / 8 % 2 == 0; c = s ? new Color(.5f, .38f, .05f) : new Color(.06f, .06f, .05f); c *= .6f + b * .6f; c.a = 1; break; }
                     case "white": break;
                     default: Debug.LogError("No texture " + n); break;
                 }
-                if (n != "water" && n != "beam" && n != "spark" && n != "jet" && n != "rain") c.a = 1; px[y * S + x] = c;
+                if (n != "water" && n != "spark" && n != "jet") c.a = 1; px[y * S + x] = c;
             }
             t.SetPixels(px); t.Apply(false); texs[n] = t; return t;
         }

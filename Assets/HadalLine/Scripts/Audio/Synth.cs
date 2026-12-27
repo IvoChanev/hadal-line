@@ -14,7 +14,7 @@ namespace HadalLine
         sealed class Reso { float a, b; readonly float f, q; public Reso(float hz, float damp) { f = 2 * Mathf.Sin(Mathf.PI * hz / Rate); q = damp; } public float Run(float x) { a += f * b; float h = x - a - q * b; b += f * h; return b; } }
 
         public static AudioClip Get(string n) => clips.TryGetValue(n, out var c) && c != null ? c : clips[n] = Make(n);
-        public static readonly string[] All = { "engine", "deep", "pump", "drill", "static", "breath", "heart", "alarm", "leakloop", "rain", "vent", "listenerloop", "room", "winch", "scrub", "drag", "ping", "echo", "collide", "hit", "roar", "moan", "knock", "burst", "groan0", "groan1", "groan2", "trip", "click", "flash", "done", "wrong", "grab", "jam", "pulse", "snap", "powerdown", "powerup", "thump", "telex", "mimic", "ballast", "decoy", "box", "thunder", "whisper", "sting", "weld" };
+        public static readonly string[] All = { "engine", "deep", "pump", "drill", "static", "breath", "heart", "alarm", "leakloop", "listenerloop", "sharkloop", "bubbles", "drag", "weld", "collide", "hit", "roar", "moan", "knock", "boot", "creak", "burst", "groan0", "groan1", "groan2", "trip", "click", "flash", "done", "wrong", "jam", "pulse", "powerup", "telex", "ballast", "box", "whisper", "sting" };
         public static void Warm() { foreach (var n in All) Get(n); }
 
         static AudioClip Gen(string n, float len, Func<float, float> f, float peak, bool loop = false)
@@ -41,21 +41,18 @@ namespace HadalLine
                 case "heart": return Gen(n, 1, t => Sin(52 - t * 20, t) * Env(t, .01f, .06f) + (t > .27f ? Sin(44, t) * Env(t - .27f, .01f, .07f) * .75f : 0), .9f, true);
                 case "alarm": return Gen(n, 1.2f, t => t % 1.2f < .5f ? Mathf.Sign(Sin(t % .25f < .125f ? 640 : 510, t)) * .5f : 0, .35f, true);
                 case "leakloop": return Gen(n, 2, t => r3.Run(N() * .5f) + N() * .5f, .6f, true);
-                case "rain": return Gen(n, 6, t => l3.Run(N()) * (1 + .3f * Sin(.33f, t)) + l1.Run(N()) * 4 * (1 + Sin(.17f, t)), .6f, true);
-                case "vent": return Gen(n, 4, t => l2.Run(N()) * (1 + .4f * Sin(1.25f, t)) * 2 + r1.Run(N() * .1f), .6f, true);
                 case "listenerloop": return Gen(n, 8, t => { float s = Mathf.Max(0, Sin(.25f, t)); return (Fm(58 + 26 * Sin(.125f, t) + 5 * Sin(5.5f, t)) + .4f * r1.Run(N() * .15f)) * (.15f + s) + l1.Run(N()) * 3; }, .8f, true);
-                case "room": return Gen(n, 4, t => Sin(50, t) * .3f + Sin(100, t) * .2f + Sin(150, t) * .06f + l2.Run(N()) * .3f, .5f, true);
-                case "winch": return Gen(n, 2, t => l2.Run(Mathf.Repeat(t * 34, 1) * 2 - 1) + (Mathf.Repeat(t * 9, 1) < .05f ? N() * .5f : 0), .6f, true);
-                case "scrub": return Gen(n, 1, t => r2.Run(N() * .25f) * (.5f + .5f * Sin(2, t)) + (Mathf.Repeat(t * 8, 1) < .04f ? N() : 0), .6f, true);
+                case "sharkloop": return Gen(n, 2, t => { float q = t % 1; return (Sin(41, t) * Env(q, .02f, .16f) + (q > .34f ? Sin(46, t) * Env(q - .34f, .02f, .2f) * .8f : 0)) + l1.Run(N()) * 1.2f; }, .85f, true);
+                case "bubbles": return Gen(n, 5, t => { float s = 0; for (int i = 0; i < 4; i++) { float q = Mathf.Repeat(t * (1.7f + i * .63f) + i * .31f, 1); s += Mathf.Sin(6.2831853f * (260 + i * 90 + q * 500) * q * .3f) * Mathf.Exp(-q * 9) * (Sin(.2f + i * .07f, t) > -.2f ? 1 : 0); } return s + l2.Run(N()) * .35f; }, .55f, true);
                 case "drag": return Gen(n, 5, t => r1.Run(l2.Run(N()) * .4f) * (.5f + .5f * Sin(.4f, t)) * Mathf.Abs(Sin(.6f, t)), .7f, true);
                 // one-shots
-                case "ping": return Gen(n, 3.2f, t => (Sin(1480, t) + .4f * Sin(1484, t)) * Env(t, .005f, .55f) + .25f * Sin(1480, t) * Env(Mathf.Max(0, t - .5f), .2f, .5f), .75f);
-                case "echo": return Gen(n, 2, t => Sin(1180 - 60 * t, t) * Env(t, .15f, .4f), .5f);
                 case "collide": return Gen(n, 2, t => (r1.Run(t < .03f ? N() * 2 : 0) + r2.Run(t < .02f ? N() : 0) * .7f + l1.Run(N()) * 6 * Env(t, .002f, .1f)) * Env(t, .001f, .6f), .9f);
                 case "hit": return Gen(n, 3.4f, t => Mathf.Clamp((r1.Run(t < .06f ? N() * 3 : N() * .02f) + l2.Run(N()) * 5 * Env(t, .001f, .16f) + Sin(38 - 5 * t, t) * 2 * Env(t, .002f, .5f)) * 1.5f, -1, 1) * Env(t, .001f, 1.1f), 1);
                 case "roar": return Gen(n, 4.4f, t => { float e = Mathf.Clamp01(t * 2.4f) * Mathf.Exp(-Mathf.Max(0, t - 1.4f) * 1.05f); float w = Fm(74 + 58 * Mathf.Exp(-t * 1.1f) + 9 * N() + 12 * Sin(23, t)); return Mathf.Clamp((w * 2 + r2.Run(N() * .5f) + l2.Run(N()) * 3) * e, -1, 1); }, 1);
                 case "moan": return Gen(n, 6.5f, t => { float e = Mathf.Sin(Mathf.Clamp01(t / 6.5f) * 3.14f); return (Fm(92 - 34 * Mathf.Sin(t * .7f) + 3 * Sin(4.6f, t)) + .35f * r1.Run(N() * .1f)) * e * e; }, .8f);
                 case "knock": return Gen(n, 1.7f, t => { float s = 0; foreach (float k in new[] { 0f, .42f, .84f }) if (t >= k) s += (r1.Run(t - k < .006f ? 3 : 0) + Sin(118, t) * 1.4f) * Env(t - k, .001f, .07f); return s; }, .95f);
+                case "boot": return Gen(n, 1.4f, t => (r1.Run(t < .012f ? 2.4f : 0) + Sin(64 - 20 * t, t) * 1.3f + l1.Run(N()) * 3) * Env(t, .002f, .16f) + r3.Run(t > .05f && t < .058f ? 1 : 0) * .25f, .9f);
+                case "creak": return Gen(n, 1.6f, t => { float w = Mathf.Repeat(t * (38 + 16 * Mathf.Sin(t * 5.2f)), 1) < .12f ? 1 : 0; return (r2.Run(w * .9f) + r3.Run(w * .35f)) * Mathf.Sin(Mathf.Clamp01(t / 1.6f) * 3.14f); }, .8f);
                 case "burst": return Gen(n, 1.6f, t => (N() * Env(t, .001f, .03f) * 2 + r3.Run(N() * .6f) * Env(t, .01f, .7f)), .9f);
                 case "groan0": case "groan1": case "groan2": { float b = n == "groan0" ? 82 : n == "groan1" ? 61 : 117; return Gen(n, 4, t => { float e = Mathf.Sin(Mathf.Clamp01(t / 4) * 3.14f); float w = Mathf.Repeat(t * (b + 20 * Mathf.Sin(t * 1.7f + b)) * .23f, 1) < .1f ? 1 : 0; return (r1.Run(w * .7f) + r2.Run(w * .3f)) * e; }, .85f); }
                 case "trip": return Gen(n, .7f, t => N() * Env(t, .001f, .012f) + r2.Run(t < .01f ? 2 : 0) * Env(t, .001f, .1f) + Sin(110, t) * Env(t, .01f, .12f) * .5f, .8f);
@@ -63,19 +60,12 @@ namespace HadalLine
                 case "flash": return Gen(n, 2.6f, t => N() * Env(t, .001f, .05f) + (t > .15f ? Sin(1800 + 2600 * t, t) * .07f * Mathf.Clamp01(t) : 0), .75f);
                 case "done": return Gen(n, 1.6f, t => (t < .4f ? Sin(392, t) : t < .8f ? Sin(494, t) : Sin(587, t)) * Env(t % .4f, .01f, .3f), .5f);
                 case "wrong": return Gen(n, 1.2f, t => Mathf.Sign(Sin(t < .5f ? 155 : 116, t)) * (t % .5f < .4f ? .5f : 0), .5f);
-                case "grab": return Gen(n, 1.6f, t => l2.Run(Mathf.Repeat(t * 70, 1) - .5f) * (t < 1 ? 1 : 0) + (t > 1 ? r1.Run(t < 1.02f ? 3 : 0) * Env(t - 1, .001f, .2f) : 0), .75f);
                 case "jam": return Gen(n, 1.6f, t => (r3.Run(N() * .6f) + Mathf.Repeat(t * (150 - 70 * t), 1) - .5f) * Env(t, .01f, .7f), .85f);
                 case "pulse": return Gen(n, 2.2f, t => (Mathf.Sign(Sin(60, t)) * .5f + N() * .6f * (Sin(60, t) > .7f ? 1 : .15f)) * Env(t, .02f, .6f), .9f);
-                case "snap": return Gen(n, 3, t => N() * Env(t, .001f, .05f) * 2 + Fm(900 * Mathf.Exp(-t * 2) + 60) * Env(t, .01f, .7f), .95f);
-                case "powerdown": return Gen(n, 2.4f, t => l3.Run(Mathf.Repeat(t * 120 * Mathf.Exp(-t * 1.1f), 1) - .5f) * Mathf.Exp(-t * .8f) + N() * Env(t, .001f, .02f), .75f);
                 case "powerup": return Gen(n, 1.8f, t => l3.Run(Mathf.Repeat(t * (30 + 60 * Mathf.Min(1, t)) * .5f, 1) - .5f) * Mathf.Clamp01(t * 2) * Mathf.Clamp01(1.8f - t) + N() * Env(t, .001f, .02f), .65f);
-                case "thump": return Gen(n, .8f, t => Sin(58, t) * Env(t, .002f, .09f) + r1.Run(t < .01f ? 1.2f : 0) * .8f, .9f);
                 case "telex": return Gen(n, .9f, t => t % .075f < .012f ? N() * (rng.NextDouble() < .9 ? 1 : 0) : 0, .4f);
-                case "mimic": return Gen(n, 3, t => (Fm(130 + 34 * Mathf.Sin(t * 6.1f) + 20 * Mathf.Sin(t * 17)) > .55f ? 1 : -.2f) * r2.Run(N() * .22f) * Mathf.Abs(Sin(1.9f, t)) + N() * .06f, .7f);
                 case "ballast": return Gen(n, 3.5f, t => r1.Run(t < .05f ? 3 : 0) + l1.Run(N()) * 14 * Env(t, .03f, .9f) + l3.Run(N()) * Env(t, .4f, 1), .95f);
-                case "decoy": return Gen(n, 2, t => Sin(t % .25f < .12f ? 880 : 1240, t) * .5f * Env(t, .01f, 1), .5f);
                 case "box": return Gen(n, .5f, t => Sin(2350, t) * Env(t, .001f, .025f), .5f);
-                case "thunder": return Gen(n, 6, t => l1.Run(N()) * 9 * Env(t, .05f, 1.5f) * (1 + .7f * Sin(2.3f, t) * Sin(.9f, t)), .85f);
                 case "whisper": return Gen(n, 3.5f, t => r3.Run(N() * .35f) * Mathf.Abs(Sin(2.7f, t)) * Mathf.Abs(Sin(.71f, t)) * Mathf.Sin(t / 3.5f * 3.14f), .5f);
                 case "sting": return Gen(n, 3.4f, t => (Sin(233, t) + Sin(247, t) + Sin(349.5f, t) + Sin(370, t) + N() * .3f) * Env(t, .02f, .85f) + Sin(41, t) * 2 * Env(t, .01f, .8f), .95f);
                 case "weld": return Gen(n, 1.5f, t => N() * (Sin(100, t) > .3f ? .8f : .1f) + r3.Run(N() * .2f), .45f, true);

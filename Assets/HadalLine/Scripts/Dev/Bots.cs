@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace HadalLine
@@ -6,111 +5,73 @@ namespace HadalLine
     /// <summary>Two scripted players. They use the same inputs people do, so a dive they can finish is a dive people can finish.</summary>
     public sealed class Bots
     {
-        readonly SimState s; readonly WorldGen w; readonly System.Action<Role, Cmd, int, float, float> act;
-        List<Vector2> route; int wp, target = -1; float think, actCd, settle, stuck; Vector3 lastPos; int lastPhoto; float backOff;
-        public float Skill = 1f;
+        readonly SimState s; readonly WorldGen w; readonly System.Action<Role, Cmd, int> act; readonly float skill; readonly Navigator nav;
+        float pilotCd, engCd, stuck, backOff, typed; Vector3 lastPos; readonly int[] seen = new int[2]; readonly float[] notice = new float[2]; int me; bool cool, pumping;
 
-        public Bots(Sim sim, float skill = 1f) : this(sim.S, sim.W, (r, c, a, x, z) => sim.Command(r, c, a, x, z), skill) { }
+        public Bots(Sim sim, float skill = 1f) : this(sim.S, sim.W, (r, c, a) => sim.Command(r, c, a), skill) { }
         /// <summary>Works on a guest too: it only reads the replicated state and sends ordinary commands.</summary>
-        public Bots(SimState state, WorldGen world, System.Action<Role, Cmd, int, float, float> command, float skill = 1f)
-        {
-            s = state; w = world; act = command; Skill = skill; lastPhoto = 0;
-        }
-        void Do(Role r, Cmd c, int a = 0, float x = 0, float z = 0) => act(r, c, a, x, z);
+        public Bots(SimState state, WorldGen world, System.Action<Role, Cmd, int> command, float skill = 1f) { s = state; w = world; act = command; this.skill = skill; nav = new Navigator(world); }
 
-        static float YawErr(float yaw, float want) => Mathf.DeltaAngle(yaw, want);
+        bool Ready(ref float cd, float next) { if (cd > 0) return false; cd = next / skill; return true; }
+        bool SquidHere => s.Squid == SquidMode.Watch || s.Squid == SquidMode.Grab || s.Squid == SquidMode.Approach && (s.SquidPos - s.Pos).magnitude < 45;
+        /// <summary>Seconds since the current trouble started: nobody reacts at once.</summary>
+        void Watch(int who, float dt) { me = who; int now = (int)s.Shark * 100 + (SquidHere ? 10 : 0) + (int)s.Suit; if (now != seen[me]) { seen[me] = now; notice[me] = 0; } notice[me] += dt; }
+        bool Awake => notice[me] > 1.6f / skill;
 
         public PilotInput Pilot(float dt)
         {
-            var p = PilotInput.Idle; actCd -= dt;
-            if (s.Phase == Phase.Descent) return p;
-            for (int i = 0; i < 4; i++) if (s.IsTripped((Breaker)i) && Act()) Do(Role.Pilot, Cmd.ResetBreaker, i);
-            if (!s.Lamp && Act()) Do(Role.Pilot, Cmd.ToggleLamp);
-            bool hush = s.Phase == Phase.Dive && (s.Listener == ListenerMode.Stalk || s.Listener == ListenerMode.PassBy);
-            if (!hush) for (int i = 0; i < s.Leaks.Length; i++) if (s.Leaks[i] > 0) { p.Weld = (sbyte)i; break; }
-            if (p.Weld < 0) { if (s.Co2 > 42 || (scrubbing && s.Co2 > 5)) p.Scrub = scrubbing = true; else { scrubbing = false; if (s.Battery < 25 && !hush) p.Crank = true; } }
-            bool wantPump = s.Water > (s.Pump ? 1 : 14) && !hush; if (wantPump != s.Pump && Act()) Do(Role.Pilot, Cmd.TogglePump);
+            var p = new PilotInput(); pilotCd -= dt; Watch(0, dt); if (s.Phase == Phase.Descent) return p;
+            if (SquidHere && Awake) { if (s.Lamp && Ready(ref pilotCd, .6f)) act(Role.Pilot, Cmd.Lamp, 0); return p; }
+            if (!SquidHere && !s.Lamp && Ready(ref pilotCd, .6f)) act(Role.Pilot, Cmd.Lamp, 0);
+            // told the distance out loud, so a little late
+            if (s.Shark == SharkMode.Charge && s.SharkRange < 17.5f - 3.3f * (1 / skill - 1) && s.ShockCd <= 0 && Ready(ref pilotCd, 1)) act(Role.Pilot, Cmd.Shock, 0);
+            if (s.Phase == Phase.Ascent) return p;
+            if (s.Out) { p.Reel = s.DiverAir < 22 || s.Suit == SuitMode.Hold || s.Shark == SharkMode.Turn || s.Shark == SharkMode.Charge; return p; }
+            if (s.Suit == SuitMode.Cling && Awake) { p.Turn = 1; return p; }
+            if (s.Suit == SuitMode.Walk && Awake) { p.Turn = Mathf.Clamp(Mathf.DeltaAngle(s.Yaw, Sim.Bearing(s.Pos, s.SuitPos)) / 22f, -1, 1); return p; }
+            int j = w.Current(s); if (j < 0) { p.Use = true; return p; }
+            if (s.LeakTotal > 0 && s.Water < 85 && s.Shark == SharkMode.Away) { p.Thrust = Mathf.Clamp(-s.Speed, -1, 1); return p; }
 
-            if (s.Listener == ListenerMode.Charge)
-            {
-                float e = YawErr(s.Yaw, Sim.Bearing(s.Pos, s.ListenerPos)); p.Turn = Mathf.Clamp(e / 25f, -1, 1);
-                float d = (s.ListenerPos - s.Pos).magnitude; if (Mathf.Abs(e) < 30 && d < 30 && s.FlashCd <= 0 && Act()) Do(Role.Pilot, Cmd.Flash);
-                return p;
-            }
-            if (s.Phase != Phase.Dive) return p;
-            if (hush) { if (s.Drill && Act()) Do(Role.Pilot, Cmd.ToggleDrill); return p; }
-
-            if (s.AllDone) { if (Act()) Do(Role.Pilot, Cmd.Ballast); return p; }
-            if (target < 0 || s.IsDone(target)) PickTarget();
-            var site = w.Sites[target]; var goal = site.Pos; Vector2 me = new Vector2(s.Pos.x, s.Pos.z), g = new Vector2(goal.x, goal.z);
-            float range = (g - me).magnitude, stop = site.Kind == SiteKind.Specimen ? 17f : site.Kind == SiteKind.BlackBox ? 5f : 9f;
-
-            Vector2 aim = g;
-            if (range > 30 && route != null)
-            {
-                while (wp < route.Count - 1 && (route[wp] - me).magnitude < 7) wp++;
-                aim = route[Mathf.Min(wp, route.Count - 1)];
-            }
-            float want = Sim.Bearing(s.Pos, new Vector3(aim.x, 0, aim.y)), err = YawErr(s.Yaw, want);
-            p.Turn = Mathf.Clamp(err / 22f, -1, 1);
-            float cruise = w.Height(s.Pos.x, s.Pos.z); var ahead = me + (aim - me).normalized * 6; cruise = Mathf.Max(cruise, w.Height(ahead.x, ahead.y)); cruise = Mathf.Max(cruise, -30) + 6.5f;
-            p.Lift = Mathf.Clamp((cruise - s.Pos.y) * .5f - s.Vel.y * .4f, -1, 1);
-            if (range > stop) p.Thrust = Mathf.Abs(err) < 24 ? Mathf.Clamp(Mathf.Min((range - stop) * .16f + .25f, .85f), 0, 1) : 0; else p.Thrust = Mathf.Clamp(-s.Speed, -1, 1);
-            if (backOff > 0) { backOff -= dt; p.Thrust = -.8f; p.Lift = 1; }
-            stuck = (s.Pos - lastPos).magnitude < .01f && range > stop ? stuck + dt : 0; lastPos = s.Pos; if (stuck > 5) { stuck = 0; backOff = 2.5f; route = w.Route(me, site.Node); wp = 0; }
-
-            if (range <= stop + 3 && Mathf.Abs(s.Speed) < .9f)
-            {
-                if (site.Kind == SiteKind.Specimen && Mathf.Abs(err) < 10 && !s.PhotoValid && s.FlashCd <= 0 && s.Film > 0 && Act(1.5f)) Do(Role.Pilot, Cmd.Flash);
-                if (site.Kind == SiteKind.BlackBox && range < 7 && Act(1f)) Do(Role.Pilot, Cmd.Grab);
-                if (site.Kind == SiteKind.Relay && Act(1.2f))
-                {
-                    int div = 1; for (int i = s.CodeLen + 1; i < WorldGen.CodeLength; i++) div *= 10; int digit = w.Code / div % 10; Do(Role.Pilot, Cmd.Key, digit);
-                }
-                if (site.Kind == SiteKind.Core)
-                {
-                    if (!s.Drill && s.DrillJam <= 0 && s.DrillHeat < .3f && Act()) Do(Role.Pilot, Cmd.ToggleDrill);
-                    // reacts late, as if the number had to be read out loud
-                    settle += dt; if (settle > 2.2f / Skill) { settle = 0; heardTarget = s.RpmTarget; }
-                    p.Rpm = Mathf.Clamp((heardTarget - s.Rpm) / 40f, -1, 1);
-                }
-            }
+            var site = w.Sites[j]; nav.Tick(s.Pos, j); var aim = nav.Aim; float left = nav.Distance; var here = new Vector2(s.Pos.x, s.Pos.z); float err = Mathf.DeltaAngle(s.Yaw, Sim.Bearing(s.Pos, new Vector3(aim.x, 0, aim.y))), stop = WorldGen.Reach(site.Kind) - 3.5f; p.Turn = Mathf.Clamp(err / 22f, -1, 1);
+            if (left > stop) p.Thrust = Mathf.Abs(err) < 26 ? Mathf.Clamp((left - stop) * .12f + .2f, 0, .9f) : 0; else p.Thrust = Mathf.Clamp(-s.Speed, -1, 1);
+            var ahead = here + (aim - here).normalized * 7; float cruise = Mathf.Max(w.Height(ahead.x, ahead.y), w.Height(s.Pos.x, s.Pos.z), -30) + 6; p.Lift = Mathf.Clamp((cruise - s.Pos.y) * .4f - s.Vel.y * .4f, -1, 1); if (Mathf.Abs(p.Lift) < .15f) p.Lift = 0;
+            if (backOff > 0) { backOff -= dt; p.Thrust = -.8f; p.Lift = 1; } stuck = (s.Pos - lastPos).magnitude < .01f && left > stop ? stuck + dt : 0; lastPos = s.Pos; if (stuck > 5) { stuck = 0; backOff = 2.5f; }
             return p;
         }
-        bool scrubbing; float heardTarget = 500;
 
-        bool Act(float cd = .6f) { if (actCd > 0) return false; actCd = cd / Skill; return true; }
-
-        void PickTarget()
+        public EngineerInput Engineer(float dt)
         {
-            float best = 1e9f; var me = new Vector2(s.Pos.x, s.Pos.z);
-            for (int i = 0; i < 4; i++)
-            {
-                if (s.IsDone(i)) continue; var r = w.Route(me, w.Sites[i].Node); float len = 0; for (int k = 1; k < r.Count; k++) len += (r[k] - r[k - 1]).magnitude;
-                if (len < best) { best = len; target = i; route = r; }
-            }
-            wp = 0;
-        }
-
-        float opCd, react;
-        public OperatorInput Operator(float dt)
-        {
-            var o = new OperatorInput(); opCd -= dt; if (s.Phase == Phase.Descent) return o;
-            if (s.Phase == Phase.Ascent) { o.Winch = s.Tension < .8f ? -1 : 0; if (!s.ShipPower) { react += dt; if (react > 3) { Do(Role.Operator, Cmd.ShipBreaker); react = 0; } } if (s.Climber > .2f && s.PulseCd <= 0) Do(Role.Operator, Cmd.Pulse); return o; }
-            o.Winch = s.Slack < 14 ? 1 : s.Slack > 32 ? -1 : 0;
-            bool trouble = !s.ShipPower || s.Climber >= 0 || s.AttachedCount > 0 || s.PhotoValid;
-            react = trouble ? react + dt : 0; if (react < 3.5f / Skill) return Ping(o);
-            react = 0;
-            if (!s.ShipPower) Do(Role.Operator, Cmd.ShipBreaker);
-            else if ((s.Climber >= 0 || s.AttachedCount > 0) && s.PulseCd <= 0) Do(Role.Operator, Cmd.Pulse);
-            else if (s.PhotoValid && s.PhotoId != lastPhoto) { lastPhoto = s.PhotoId; Do(Role.Operator, Cmd.Classify, w.SpeciesIndex); }
-            return Ping(o);
-        }
-        OperatorInput Ping(OperatorInput o)
-        {
-            if (opCd <= 0 && s.Listener == ListenerMode.Roam) { opCd = 28; Do(Role.Operator, Cmd.Ping); }
-            if (s.Listener == ListenerMode.Stalk && s.Decoys > 0 && s.DecoyTime <= 0 && s.PhaseTime > 200) Do(Role.Operator, Cmd.Decoy, 0, s.Pos.x + 140, s.Pos.z + 60);
+            var o = new EngineerInput(); engCd -= dt; Watch(1, dt); if (s.Phase == Phase.Descent) return o; if (s.Phase == Phase.Ascent) { Fuses(); o.Pump = s.Water > 5; return o; }
+            if (SquidHere && Awake) { if (s.Cabin && Ready(ref engCd, .7f)) act(Role.Engineer, Cmd.Cabin, 0); if (s.TorchLit && Ready(ref engCd, .7f)) act(Role.Engineer, Cmd.Torch, 0); if (!s.Out) return o; }
+            else if (!SquidHere) { if (!s.Cabin && Ready(ref engCd, .7f)) act(Role.Engineer, Cmd.Cabin, 0); if (!s.Torch && Ready(ref engCd, .7f)) act(Role.Engineer, Cmd.Torch, 0); }
+            if (s.Out) return Swim();
+            Fuses(); if (s.Suit == SuitMode.Cling) { o.Hatch = Awake; return o; }
+            int j = w.Current(s); bool safe = s.Shark == SharkMode.Away && s.Squid == SquidMode.Away && s.Suit != SuitMode.Walk;
+            if (j < 0) { o.Use = true; if (s.LeakTotal == 0) return o; }
+            if (s.Water > 80) pumping = true; else if (s.Water < 70) pumping = false; if (pumping || !safe && s.Water > 20 || s.LeakTotal == 0 && s.Water > 12) o.Pump = true;
+            else if (s.LeakTotal > 0 && safe && s.Vel.magnitude < 1.5f) o.Hatch = true;
+            else if (s.AtSite && j >= 0) switch (w.Sites[j].Kind)
+                {
+                    case SiteKind.Specimen: if (s.InFrame && Ready(ref engCd, 1.5f)) act(Role.Engineer, Cmd.Photo, 0); break;
+                    case SiteKind.Core: if (s.DrillHeat > .8f) cool = true; else if (s.DrillHeat < .15f) cool = false; o.Use = !cool; break;
+                    case SiteKind.Relay: if ((typed += dt) > 1.1f / skill) { typed = 0; int div = 1; for (int i = s.CodeLen + 1; i < WorldGen.CodeLength; i++) div *= 10; act(Role.Engineer, Cmd.Key, w.Code / div % 10); } break;
+                    case SiteKind.BlackBox: o.Hatch = safe && s.Vel.magnitude < 1.2f; break;
+                }
             return o;
         }
+        void Fuses() { for (int i = 0; i < 3; i++) if (s.IsBlown((Fuse)i) && Ready(ref engCd, 2.2f)) act(Role.Engineer, Cmd.Fuse, i); }
+
+        EngineerInput Swim()
+        {
+            var o = new EngineerInput(); int leak = -1; float bd = 1e9f; for (int i = 0; i < SimState.LeakCount; i++) if (s.Leaks[i] > 0) { float d = (s.LeakPos(i) - s.DiverPos).magnitude; if (d < bd) { bd = d; leak = i; } }
+            int j = w.Current(s); bool box = j >= 0 && w.Sites[j].Kind == SiteKind.BlackBox && s.AtSite, home = s.DiverAir < 30 || s.Shark != SharkMode.Away || leak < 0 && !box; Vector3 goal, look;
+            if (s.Suit == SuitMode.Hold) { o.Weld = true; return o; }
+            if (s.Suit == SuitMode.Walk && (s.SuitPos - s.DiverPos).magnitude < 15 && Awake) { Face(ref o, s.SuitPos + Vector3.up - s.DiverPos); o.Weld = (s.SuitPos - s.DiverPos).magnitude < 3; return o; }
+            if (home) { goal = s.HatchPos; look = goal; o.Use = (goal - s.DiverPos).magnitude < 1.9f; } else if (leak >= 0) { goal = s.Pos + s.Rot * SimState.LeakDir[leak] * 3; look = s.LeakPos(leak); o.Weld = bd < 2.2f; } else { goal = w.Sites[j].Pos + Vector3.up; look = goal; o.Use = (w.Sites[j].Pos - s.DiverPos).magnitude < 2.6f; }
+            Vector3 a = s.DiverPos - s.Pos, b = goal - s.Pos; var way = goal - s.DiverPos; // round the hull, not through it
+            if (Vector3.Angle(a, b) > 50 && a.magnitude < 6) way = Vector3.RotateTowards(a.normalized, b.normalized, .7f, 0) * 3.2f - a; else if (b.magnitude > 6 && Vector3.Dot(-a, way.normalized) > 0 && Vector3.Cross(way.normalized, a).magnitude < 2.3f) way = Vector3.ProjectOnPlane(way, a.normalized) + a.normalized * .5f;
+            Face(ref o, look - s.DiverPos); var local = Quaternion.Inverse(o.Look) * Vector3.ClampMagnitude(way, 1); o.X = local.x; o.Z = local.z; o.Y = (o.Look * new Vector3(0, local.y, 0)).y; return o;
+        }
+        static void Face(ref EngineerInput o, Vector3 d) { if (d.sqrMagnitude < .001f) d = Vector3.forward; d.Normalize(); o.LookYaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg; o.LookPitch = -Mathf.Asin(d.y) * Mathf.Rad2Deg; }
     }
 }

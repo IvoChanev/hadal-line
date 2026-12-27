@@ -7,10 +7,9 @@ namespace HadalLine
     public sealed class Site
     {
         public SiteKind Kind; public Vector3 Pos; public int Node; public char Letter;
-        public Vector2 SearchCenter; // black box only: the chart shows a circle, not the spot
     }
 
-    public struct Species { public string Name; public bool Tall; public int Arms; public bool Eyes; }
+    public struct Species { public bool Tall; public int Arms; public bool Eyes; }
 
     /// <summary>
     /// The trench, built from a seed. Both machines generate the same one, so only the seed crosses the wire.
@@ -19,23 +18,21 @@ namespace HadalLine
     public sealed class WorldGen
     {
         public const int N = 161; public const float Cell = 4f, Half = (N - 1) * Cell * .5f;
-        public const float RimY = 45f, SurfaceDepth = 3800f, SearchRadius = 55f;
-        public const int GlyphCount = 10, CodeLength = 4;
+        public const float RimY = 45f, SurfaceDepth = 3800f;
+        public const int CodeLength = 4;
 
-        public sealed class Edge { public int A, B; public List<Vector2> Path = new List<Vector2>(); public float Width; }
+        public sealed class Edge { public int A, B; public List<Vector2> Path = new List<Vector2>(); public float Width, Length; }
 
         public readonly int Seed;
         public readonly float[] H = new float[N * N];
         public readonly List<Vector2> Nodes = new List<Vector2>();
         public readonly List<Edge> Edges = new List<Edge>();
         public readonly Site[] Sites = new Site[SimState.SiteCount];
-        public readonly Species[] SpeciesTable = new Species[8];
-        public readonly int SpeciesIndex;            // which species lives at the specimen site
-        public readonly int[] Glyphs = new int[CodeLength];
-        public readonly int[,] GlyphDigits = new int[3, GlyphCount]; // [variant, glyph]
-        public readonly int CodeVariant;
-        public readonly int Code;
-        public Vector3 Start; public Vector3 Clump; public Vector2 Abyss; public int AbyssNode, WhaleNode;
+        public readonly Species Creature;            // what lives at the specimen site this time
+        public readonly int Code;                    // the station's code, only ever shown to the pilot
+        /// <summary>Which job comes first, second... Nearest first, and never the swim outside as the opener.</summary>
+        public readonly int[] Order = new int[SimState.SiteCount];
+        public Vector3 Start; public Vector2 Abyss; public int AbyssNode, WhaleNode;
 
         public WorldGen(int seed)
         {
@@ -87,28 +84,27 @@ namespace HadalLine
                 if (s.Kind == SiteKind.BlackBox)
                 {
                     float a = R() * Mathf.PI * 2; n += new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 12f * R();
-                    float b = R() * Mathf.PI * 2; s.SearchCenter = n + new Vector2(Mathf.Cos(b), Mathf.Sin(b)) * (15f + 25f * R());
                 }
                 s.Pos = new Vector3(n.x, Height(n.x, n.y), n.y); Sites[i] = s;
             }
             var st = Nodes[0]; float hy = Height(st.x, st.y);
-            Start = new Vector3(st.x, hy + 12f, st.y); Clump = new Vector3(st.x, RimY + 22f, st.y);
+            Start = new Vector3(st.x, hy + 8f, st.y);
 
-            // --- paperwork, different every dive so nobody can memorise it
-            var names = new List<string> { "WIDOW'S CROWN", "PALE CHOIR", "SAINT'S HAND", "HOLLOW LILY", "THE PENITENT", "TOOTH MOTHER", "BLIND ORCHARD", "DROWNED BELL" };
-            Shuffle(names, rng);
-            for (int i = 0; i < 8; i++)
-                SpeciesTable[i] = new Species { Name = names[i], Tall = (i & 1) == 1, Arms = (i & 2) == 2 ? 7 : 4, Eyes = (i & 4) == 4 };
-            var sp = new List<Species>(SpeciesTable); Shuffle(sp, rng); for (int i = 0; i < 8; i++) SpeciesTable[i] = sp[i];
-            SpeciesIndex = rng.Next(8);
-            for (int v = 0; v < 3; v++)
+            // --- different every dive, so nobody can memorise it
+            Creature = new Species { Tall = rng.Next(2) == 1, Arms = rng.Next(2) == 1 ? 7 : 4, Eyes = rng.Next(3) > 0 };
+            for (int i = 0; i < CodeLength; i++) Code = Code * 10 + rng.Next(1, 10);
+            int at = 0; var left = new List<int> { 0, 1, 2, 3 };
+            for (int i = 0; i < Order.Length; i++)
             {
-                var digits = new List<int> { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }; Shuffle(digits, rng);
-                for (int g = 0; g < GlyphCount; g++) GlyphDigits[v, g] = digits[g];
+                int best = -1; float bd = 1e9f; foreach (int k in left) { float d = FlowTo(Sites[k].Node).Dist[at] + (i == 0 && Sites[k].Kind == SiteKind.BlackBox ? 5000 : 0); if (d < bd) { bd = d; best = k; } }
+                Order[i] = best; left.Remove(best); at = Sites[best].Node;
             }
-            CodeVariant = rng.Next(3);
-            for (int i = 0; i < CodeLength; i++) { Glyphs[i] = rng.Next(GlyphCount); Code = Code * 10 + GlyphDigits[CodeVariant, Glyphs[i]]; }
         }
+
+        /// <summary>The site you are being sent to now, or -1 when there is nothing left but going home.</summary>
+        public int Current(SimState s) { foreach (int i in Order) if (!s.IsDone(i)) return i; return -1; }
+        /// <summary>How close the ball has to be before a job can start.</summary>
+        public static float Reach(SiteKind k) => k == SiteKind.Specimen ? 21f : k == SiteKind.BlackBox ? 10f : 13f;
 
         void Connect(System.Random rng)
         {
@@ -150,33 +146,37 @@ namespace HadalLine
                 float t = i / (float)n;
                 e.Path.Add(Vector2.Lerp(p, q, t) + side * (Mathf.Sin(t * Mathf.PI) * Mathf.Sin(ph + t * 6.28f * fr) * amp));
             }
+            for (int i = 1; i <= n; i++) e.Length += (e.Path[i] - e.Path[i - 1]).magnitude;
             Edges.Add(e);
         }
 
-        /// <summary>Waypoints through the canyons from a position to a node. Used by the test bots.</summary>
-        public List<Vector2> Route(Vector2 from, int toNode)
+        sealed class Flow { public float[] Dist; public Edge[] Next; }
+        readonly Dictionary<int, Flow> flows = new Dictionary<int, Flow>();
+        /// <summary>From every junction: how far to the target through the canyons, and which canyon to take.</summary>
+        Flow FlowTo(int node)
         {
-            int start = 0; float bd = 1e9f;
-            for (int i = 0; i < Nodes.Count; i++) { float d = (Nodes[i] - from).magnitude; if (d < bd) { bd = d; start = i; } }
-            var dist = new float[Nodes.Count]; var via = new Edge[Nodes.Count]; var open = new List<int>();
-            for (int i = 0; i < dist.Length; i++) { dist[i] = 1e9f; open.Add(i); }
-            dist[start] = 0;
+            if (flows.TryGetValue(node, out var f)) return f;
+            f = new Flow { Dist = new float[Nodes.Count], Next = new Edge[Nodes.Count] }; var open = new List<int>(); for (int i = 0; i < Nodes.Count; i++) { f.Dist[i] = 1e9f; open.Add(i); } f.Dist[node] = 0;
             while (open.Count > 0)
             {
-                open.Sort((x, y) => dist[x].CompareTo(dist[y])); int u = open[0]; open.RemoveAt(0);
-                foreach (var e in Edges)
-                {
-                    if (e.A != u && e.B != u) continue; int v = e.A == u ? e.B : e.A;
-                    float d = dist[u] + (Nodes[u] - Nodes[v]).magnitude; if (d < dist[v]) { dist[v] = d; via[v] = e; }
-                }
+                open.Sort((x, y) => f.Dist[x].CompareTo(f.Dist[y])); int u = open[0]; open.RemoveAt(0);
+                foreach (var e in Edges) { if (e.A != u && e.B != u) continue; int v = e.A == u ? e.B : e.A; float d = f.Dist[u] + e.Length; if (d < f.Dist[v]) { f.Dist[v] = d; f.Next[v] = e; } }
             }
-            var pts = new List<Vector2>(); int c = toNode;
-            while (c != start && via[c] != null)
+            return flows[node] = f;
+        }
+
+        /// <summary>The whole way to a site along the canyon floor, starting at the nearest point of the nearest canyon.</summary>
+        public List<Vector2> Plan(Vector3 from, Site to)
+        {
+            var p = new Vector2(from.x, from.z); Edge e = null; int k = 0; float near = 1e9f; foreach (var c in Edges) for (int i = 0; i < c.Path.Count; i++) { float d = (c.Path[i] - p).sqrMagnitude; if (d < near) { near = d; e = c; k = i; } }
+            var f = FlowTo(to.Node); float toA = 0; for (int i = 1; i <= k; i++) toA += (e.Path[i] - e.Path[i - 1]).magnitude; int dir = e.Length - toA + f.Dist[e.B] < toA + f.Dist[e.A] ? 1 : -1;
+            var pts = new List<Vector2> { e.Path[k] };
+            for (int guard = 0; guard < 500; guard++)
             {
-                var e = via[c]; var seg = new List<Vector2>(e.Path); if (e.A == c) { } else seg.Reverse(); // now runs c -> other end
-                pts.AddRange(seg); c = e.A == c ? e.B : e.A;
+                int j = k + dir; if (j >= 0 && j < e.Path.Count) { pts.Add(e.Path[j]); k = j; continue; }
+                int at = dir > 0 ? e.B : e.A; if (at == to.Node) break; e = f.Next[at]; dir = e.A == at ? 1 : -1; k = dir > 0 ? 0 : e.Path.Count - 1;
             }
-            pts.Reverse(); pts.Insert(0, Nodes[start]); return pts;
+            pts.Add(new Vector2(to.Pos.x, to.Pos.z)); return pts;
         }
 
         public float Height(float x, float z)
@@ -211,5 +211,20 @@ namespace HadalLine
             return Mathf.Lerp(Mathf.Lerp(Hash(x, y, s), Hash(x + 1, y, s), fx), Mathf.Lerp(Hash(x, y + 1, s), Hash(x + 1, y + 1, s), fx), fy);
         }
         public static float Fbm(Vector2 p, int s) => Value(p, s) * .55f + Value(p * 2.1f, s + 1) * .3f + Value(p * 4.3f, s + 2) * .15f;
+    }
+
+    /// <summary>The pilot's arrow. It commits to one route, so it never flips between two that are equally long.</summary>
+    public sealed class Navigator
+    {
+        readonly WorldGen w; int job = -1; List<Vector2> pts; public float Distance { get; private set; } public Vector2 Aim { get; private set; }
+        public Navigator(WorldGen world) { w = world; }
+        public void Tick(Vector3 pos, int site)
+        {
+            if (site < 0) { job = -1; return; } var p = new Vector2(pos.x, pos.z); if (site != job) { job = site; pts = w.Plan(pos, w.Sites[site]); }
+            int k = Nearest(p, out float off); if (off > 32) { pts = w.Plan(pos, w.Sites[site]); k = Nearest(p, out off); }
+            Distance = off; for (int i = k + 1; i < pts.Count; i++) Distance += (pts[i] - pts[i - 1]).magnitude; float direct = (pts[pts.Count - 1] - p).magnitude; if (direct < 28) { Distance = direct; Aim = pts[pts.Count - 1]; return; }
+            float ahead = 20; while (k < pts.Count - 1 && ahead > 0) { ahead -= (pts[k + 1] - pts[k]).magnitude; k++; } Aim = pts[k];
+        }
+        int Nearest(Vector2 p, out float d) { int k = 0; d = 1e9f; for (int i = 0; i < pts.Count; i++) { float q = (pts[i] - p).magnitude; if (q < d) { d = q; k = i; } } return k; }
     }
 }
