@@ -13,7 +13,7 @@ namespace HadalLine
         public readonly Camera Cam; readonly Camera outCam; RenderTexture rt; public PixelScreen Hud { get; private set; }
         readonly Material mat; readonly Transform quad; readonly Transform root;
         public Color Fog = Color.black; public float FogDensity = .03f; public Color Ambient = Color.black; public readonly List<HLight> Lights = new List<HLight>();
-        public float Wobble, Glitch, Fade, White, Red, Under, Vignette = 1.4f, Grain = .035f;
+        public float Wobble, Glitch, Fade, White, Red, Under, Heat, Vignette = 1.4f, Grain = .035f;
         static readonly Vector4[] lp = new Vector4[8], lc = new Vector4[8], ld = new Vector4[8];
         public const int OutLayer = 31;
 
@@ -50,7 +50,7 @@ namespace HadalLine
         public void Present()
         {
             Hud.Apply(); Cam.backgroundColor = Fog.gamma; PushLights(Lights, Ambient, Fog, FogDensity); Shader.SetGlobalVector("_HRes", new Vector4(W, H, 0, 0));
-            Shader.SetGlobalVector("_HFx", new Vector4(Wobble, Glitch, Fade, Vignette)); Shader.SetGlobalVector("_HFx2", new Vector4(White, Red, Under, Grain));
+            Shader.SetGlobalVector("_HFx", new Vector4(Wobble, Glitch, Fade, Vignette)); Shader.SetGlobalVector("_HFx2", new Vector4(White, Red, Under, Grain)); Shader.SetGlobalVector("_HFx3", new Vector4(Heat, 0, 0, 0));
         }
         /// <summary>Batch mode has no window and skips the normal camera pass, so tests ask for it.</summary>
         public void RenderNow() { Cam.Render(); outCam.Render(); }

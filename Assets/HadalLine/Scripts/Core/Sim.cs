@@ -10,7 +10,7 @@ namespace HadalLine
     /// </summary>
     public sealed partial class Sim
     {
-        public const float Dt = 1f / 50f, Radius = 1.7f, Hose = 15f, ShockRange = 20f, SquidGap = 4.4f, WeldTime = 4f, WeldReach = 2.7f, OutCold = 25f, WinchTime = 8f, HangHeight = 6.5f, BottomTime = 17f;
+        public const float Dt = 1f / 50f, Radius = 1.7f, Hose = 15f, ShockRange = 20f, SquidGap = 4.4f, WeldTime = 4f, WeldReach = 2.7f, OutCold = 25f, WinchTime = 8f, HangHeight = 6.5f, BottomTime = 17f, OverloadTime = 5f, TuneTime = 12f, ShockCost = 9f;
         public static float DescentTime(int biome) => biome == 0 ? 44f : 26f;
         public readonly SimState S = new SimState();
         public WorldGen W { get; private set; }
@@ -22,15 +22,16 @@ namespace HadalLine
         public bool Solo;
 
         readonly System.Random rng; readonly int seed; readonly SeatInput[] act = new SeatInput[2]; readonly float[] down = new float[2];
-        float impactCd, groanCd = 14, leakCd = 9999, mimicCd = 20, snagCd = 9999, slapCd, depthFrom; bool caughtOnce;
+        float impactCd, groanCd = 14, leakCd = 9999, mimicCd = 20, snagCd = 9999, slapCd, depthFrom; bool caughtOnce; float[] zapAt; int[] ventTurn; readonly float[] ventHurt = new float[2];
 
         public Sim(int seed, float hard)
         {
-            this.seed = seed; W = new WorldGen(seed, 0); Hard = hard; rng = new System.Random(seed ^ 0x5eed);
+            this.seed = seed; Enter(0); Hard = hard; rng = new System.Random(seed ^ 0x5eed);
             S.Phase = Phase.Lobby; S.Pos = Hang; S.Yaw = 0;
         }
         /// <summary>Drops the ball into a biome at once. Only the tests use this.</summary>
-        public void Skip(int biome, bool quiet = true) { S.Biome = (byte)biome; W = new WorldGen(seed, biome); S.Pos = W.Start; S.Vel = Vector3.zero; S.Depth = W.B.Floor; S.Done = 0; S.Foe = Foe.None; S.Snag = 0; if (quiet) threatCd = snagCd = leakCd = 9999; Go(Phase.Dive); }
+        public void Skip(int biome, bool quiet = true) { S.Biome = (byte)biome; Enter(biome); S.Pos = W.Start; S.Vel = Vector3.zero; S.Depth = W.B.Floor; S.Done = 0; S.Foe = Foe.None; S.Snag = 0; if (quiet) threatCd = snagCd = leakCd = 9999; Go(Phase.Dive); }
+        void Enter(int biome) { W = new WorldGen(seed, biome); zapAt = new float[W.Jellies.Count]; ventTurn = new int[W.Vents.Count]; for (int i = 0; i < ventTurn.Length; i++) ventTurn[i] = -1; }
         /// <summary>Where the ball hangs before the dive, from the crane on the ship's side.</summary>
         Vector3 Hang => new Vector3(W.Start.x, W.SurfaceY + HangHeight, W.Start.z);
 
@@ -63,10 +64,23 @@ namespace HadalLine
                 case Cmd.Lamp: case Cmd.Cabin: case Cmd.Torch: Lights(role, c); break;
                 case Cmd.Shock: if (role == Role.Pilot && !crew.Out) Shock(); break;
                 case Cmd.Flare: if (role == Role.Engineer && !crew.Out) Flare(); break;
-                case Cmd.Fuse: if (!crew.Out && a >= 0 && a < 3) { S.Blown = (byte)(S.Blown & ~(1 << a)); Emit(Ev.Click); } break;
+                case Cmd.Fuse: if (!crew.Out) PushFuse(a & 3, (a & 8) != 0); break;
                 case Cmd.Key: Key(me, a); break;
                 case Cmd.Punch: Punch(me, a); break;
             }
+        }
+
+        /// <summary>The number to send to put a fuse in or pull it out. It names the wanted state, so two people grabbing the same one do not undo each other.</summary>
+        public static int FuseCode(Fuse f, bool on) => (int)f | (on ? 8 : 0);
+        void PushFuse(int f, bool on)
+        {
+            if (S.HasFuse((Fuse)f) == on) return; S.Fuses = (byte)(on ? S.Fuses | 1 << f : S.Fuses & ~(1 << f)); Emit(Ev.Click); if (on && S.Load == SimState.SafeLoad + 1) Emit(Ev.Overload, S.Pos);
+        }
+        /// <summary>Two fuses run for ever. With three the box heats up, and after five seconds every one of them is out.</summary>
+        void StepFuses(float dt)
+        {
+            if (S.Load <= SimState.SafeLoad) { S.Overload = To(S.Overload, 0, dt); return; }
+            if ((S.Overload += dt) < OverloadTime) return; S.Overload = 0; S.Fuses = 0; S.Mistakes++; Emit(Ev.Trip, S.Pos);
         }
 
         void Lights(Role role, Cmd c)
@@ -86,8 +100,8 @@ namespace HadalLine
         void Shock()
         {
             if (S.ShockCd > 0) return;
-            if (S.Power < 5 || S.IsBlown(Fuse.Shock)) { Say(S.IsBlown(Fuse.Shock) ? "SHOCK FUSE IS BLOWN" : "NOT ENOUGH POWER"); S.ShockCd = .5f; return; }
-            S.ShockCd = 3; if (S.Phase == Phase.Dive) S.Power = Mathf.Max(0, S.Power - 13); Emit(Ev.Shock, S.Pos); FoeShocked();
+            if (S.Power < 5 || !S.ShockLive) { Say(!S.HasFuse(Fuse.Shock) ? "THE SHOCK FUSE IS NOT IN" : "NOT ENOUGH POWER"); S.ShockCd = .5f; return; }
+            S.ShockCd = 3; if (S.Phase == Phase.Dive) S.Power = Mathf.Max(0, S.Power - ShockCost); Emit(Ev.Shock, S.Pos); FoeShocked();
             for (int i = 0; i < 2; i++) if (S.C[i].Out && (S.C[i].Pos - S.Pos).magnitude < 5) Hurt(i, 14);
         }
 
@@ -121,16 +135,16 @@ namespace HadalLine
         public void Step()
         {
             if (S.Phase == Phase.Ended) return;
-            const float dt = Dt; S.Time += dt; S.PhaseTime += dt; S.ShockCd = To(S.ShockCd, 0, dt); S.FlareCd = To(S.FlareCd, 0, dt); impactCd -= dt; slapCd -= dt;
+            const float dt = Dt; S.Time += dt; S.PhaseTime += dt; S.ShockCd = To(S.ShockCd, 0, dt * (1 + S.Wind)); S.Stun = To(S.Stun, 0, dt); S.Tune = To(S.Tune, 0, dt); S.FlareCd = To(S.FlareCd, 0, dt); impactCd -= dt; slapCd -= dt;
             for (int i = 0; i < 2; i++) act[i] = S.C[i].Panic > 0 ? In[i].Idle : In[i];
             switch (S.Phase)
             {
                 case Phase.Lobby: StepLobby(); return;
                 case Phase.Descent: StepDescent(dt); StepFlare(dt); break;
-                case Phase.Dive: StepMotion(dt); for (int i = 0; i < 2 && S.Phase == Phase.Dive; i++) StepCrew(i, dt); if (S.Phase != Phase.Dive) return; StepJobs(dt); if (S.Phase != Phase.Dive) return; StepFlare(dt); StepDirector(dt); StepFoe(dt); break;
+                case Phase.Dive: StepMotion(dt); StepWater(dt); for (int i = 0; i < 2 && S.Phase == Phase.Dive; i++) StepCrew(i, dt); if (S.Phase != Phase.Dive) return; StepJobs(dt); if (S.Phase != Phase.Dive) return; StepFlare(dt); StepDirector(dt); StepFoe(dt); break;
                 case Phase.Bottom: StepBottom(dt); return;
             }
-            if (S.Phase != Phase.Ended) StepLife(dt); if (S.Phase != Phase.Ended) for (int i = 0; i < 2; i++) StepMind(i, dt);
+            if (S.Phase != Phase.Ended) { StepFuses(dt); StepLife(dt); } if (S.Phase != Phase.Ended) for (int i = 0; i < 2; i++) StepMind(i, dt);
         }
 
         void StepLobby()
@@ -156,7 +170,7 @@ namespace HadalLine
         {
             S.Plunge = 0; S.Done = 0; S.Snag = 0; S.FlareLife = 0; S.AtSite = S.InFrame = false; S.Foe = Foe.None; S.Danger = S.Ward = 0; S.Vel = Vector3.zero; S.YawVel = 0; next = -1; foreach (var c in S.C) { c.CodeOk = false; c.CodeLen = c.CodeIn = 0; }
             depthFrom = S.Depth; Emit(Ev.Drop, S.Pos, 0, S.Biome); if (S.Biome == SimState.Biomes - 1) { bottomFrom = S.Pos; Go(Phase.Bottom); return; }
-            S.Biome++; W = new WorldGen(seed, S.Biome); S.Pos = W.Start + Vector3.up * WorldGen.Fall; S.Air = Mathf.Min(100, S.Air + 22); S.Hull = Mathf.Min(100, S.Hull + 10); leakCd = 60; snagCd = 9999; Cheer(10); Go(Phase.Descent);
+            S.Biome++; Enter(S.Biome); S.Pos = W.Start + Vector3.up * WorldGen.Fall; S.Air = Mathf.Min(100, S.Air + 22); S.MaxHull = Mathf.Max(12, S.MaxHull - 4); S.Hull = Mathf.Min(S.MaxHull, S.Hull + 8); Emit(Ev.Settle, S.Pos); leakCd = 60; snagCd = 9999; Cheer(10); Go(Phase.Descent);
         }
 
         Vector3 bottomFrom;
@@ -185,42 +199,79 @@ namespace HadalLine
                 if (s.Kind == SiteKind.BlackBox || s.Kind == SiteKind.Drop) continue; var d = Flat(S.Pos - s.Pos); float r = (s.Kind == SiteKind.Relay ? 3.4f : 1.6f) + Radius;
                 if (d.magnitude < r && S.Pos.y < s.Pos.y + 9f && d.sqrMagnitude > .001f) { var nn = new Vector3(d.x, 0, d.y).normalized; S.Pos += nn * (r - d.magnitude); Impact(nn); }
             }
+            foreach (var q in W.Posts) { var d = Flat(S.Pos - q.Pos); float r = q.R + Radius; if (S.Pos.y < q.Pos.y + Radius * .5f && d.sqrMagnitude < r * r && d.sqrMagnitude > .001f) { var nn = new Vector3(d.x, 0, d.y).normalized; S.Pos += nn * (r - d.magnitude); Impact(nn); } }
             S.Pitch = Mathf.Lerp(S.Pitch, -S.Vel.y * 3.2f + th * 3f + Mathf.Sin(S.Time * .6f), dt * 1.6f); S.Roll = Mathf.Lerp(S.Roll, -S.YawVel * .25f + Mathf.Sin(S.Time * .47f) * 1.4f + (held ? Mathf.Sin(S.Time * 3) * 3 : 0), dt * 1.6f);
 
             // the motor: the engineer winds it up, and it has to rest before it burns out
-            bool wind = Inside(1) && act[1].Z > .5f && S.DriveLive; S.Wind = To(S.Wind, wind ? 1 : 0, dt / (wind ? 3.5f : 8)); S.WindHeat = To(S.WindHeat, wind ? 1 : 0, dt / (wind ? 11 : 5));
-            if (S.WindHeat >= 1) { S.WindHeat = .35f; S.Wind = 0; S.Mistakes++; Blow(Fuse.Drive); Say("THE MOTOR BURNT OUT"); }
+            // winding it also charges the shock twice as fast
+            bool wind = Inside(1) && act[1].Z > .5f && (S.DriveLive || S.ShockLive); S.Wind = To(S.Wind, wind ? 1 : 0, dt / (wind ? 3.5f : 8)); if (!S.Is(Foe.Hands, Mode.Press)) S.WindHeat = To(S.WindHeat, wind ? 1 : 0, dt / (wind ? 11 : 5));
+            if (S.WindHeat >= 1) { S.WindHeat = .35f; S.Wind = 0; S.Mistakes++; Blow(Fuse.Drive); Say("THE MOTOR BURNT OUT. PUT ITS FUSE BACK"); }
         }
 
         void Impact(Vector3 n)
         {
             float into = -Vector3.Dot(S.Vel, n); if (into <= 0) return; S.Vel += n * (into * 1.2f); if (into < 1.7f || impactCd > 0) return;
-            impactCd = 1; S.Hull -= (into - 1.3f) * 1.9f * Hard; Emit(Ev.Collide, S.Pos, into); if (S.DoneCount > 0 && R() < .06f * into * Hard) Leak();
+            impactCd = 1; Damage((into - 1.3f) * 1.9f * Hard); Emit(Ev.Collide, S.Pos, into); if (S.DoneCount > 0 && R() < .06f * into * Hard) Leak();
         }
+
+        /// <summary>Half of every hit never comes back, whatever you weld afterwards.</summary>
+        void Damage(float d, float lasting = .5f) { S.Hull -= d; S.MaxHull = Mathf.Max(5, S.MaxHull - d * lasting); }
 
         void Leak()
         {
-            int start = rng.Next(SimState.LeakCount);
-            for (int k = 0; k < SimState.LeakCount; k++) { int i = (start + k) % SimState.LeakCount; if (S.Leaks[i] <= 0) { S.Leaks[i] = 1; Emit(Ev.LeakBurst, S.LeakPos(i), 0, i); return; } }
+            int start = rng.Next(SimState.LeakCount), at = -1; if (R() < .5f) for (int k = 0; k < SimState.LeakCount; k++) { int i = (start + k) % SimState.LeakCount; if (S.Leaks[i] <= 0 && S.Scars[i] > 0) { at = i; break; } } // an old seam goes first
+            for (int k = 0; k < SimState.LeakCount && at < 0; k++) { int i = (start + k) % SimState.LeakCount; if (S.Leaks[i] <= 0) at = i; } if (at < 0) return;
+            S.Leaks[at] = 1; Damage(1.5f + S.Scars[at], 1); Emit(Ev.LeakBurst, S.LeakPos(at), S.Scars[at], at);
         }
-        void Blow(Fuse f) { if (S.IsBlown(f)) return; S.Blown |= (byte)(1 << (int)f); Emit(Ev.FuseBlown, S.Pos, 0, (int)f); }
+        void Blow(Fuse f) { if (!S.HasFuse(f)) return; S.Fuses &= (byte)~(1 << (int)f); Emit(Ev.FuseBlown, S.Pos, 0, (int)f); }
+
+        // ------------------------------------------------------------------ what the water itself does to you
+
+        void StepWater(float dt)
+        {
+            float t = S.Time;
+            for (int k = 0; k < zapAt.Length; k++)
+            {
+                if (t < zapAt[k]) continue; var j = W.Jellies[k]; if (Mathf.Abs(j.Home.x - S.Pos.x) > 24 || Mathf.Abs(j.Home.z - S.Pos.z) > 24) continue; var at = j.At(t);
+                if (S.Stun <= 0 && j.Touches(S.Pos, Radius, t)) Zap(k, at, j.Size);
+                for (int i = 0; i < 2; i++) if (S.C[i].Out && t >= zapAt[k] && j.Touches(S.C[i].Pos, .4f, t)) { zapAt[k] = t + 6; Hurt(i, 5 + j.Size * 5); S.C[i].Vel += (S.C[i].Pos - at).normalized * 4; Emit(Ev.Zap, at, j.Size, k); }
+            }
+            for (int k = 0; k < ventTurn.Length; k++)
+            {
+                var v = W.Vents[k]; float f = v.Force(t); if (f <= 0) continue; int turn = v.Turn(t);
+                if (v.Holds(S.Pos, Radius))
+                {
+                    S.Vel += (Vector3.up * 11 + new Vector3(S.Pos.x - v.Pos.x, 0, S.Pos.z - v.Pos.z).normalized * 3) * (f * dt); S.YawVel += Mathf.Sin(t * 9) * 90 * dt;
+                    if (ventTurn[k] != turn) { ventTurn[k] = turn; Damage(4 * Mathf.Lerp(1, Hard, .6f)); Unnerve(0, 4); Unnerve(1, 4); Emit(Ev.VentHit, v.Pos, v.Size, k); if (R() < .25f * Hard) Leak(); }
+                }
+                for (int i = 0; i < 2; i++) if (S.C[i].Out && t > ventHurt[i] && v.Holds(S.C[i].Pos, .4f)) { ventHurt[i] = t + 4; Hurt(i, 16); S.C[i].Vel += Vector3.up * 5; }
+            }
+        }
+
+        /// <summary>A jellyfish against the steel: everything electric goes dead for a moment. The big ones throw a fuse as well.</summary>
+        void Zap(int k, Vector3 at, float size)
+        {
+            zapAt[k] = S.Time + 7; S.Stun = .7f + size * .6f; Damage((.8f + size * 1.1f) * Mathf.Lerp(1, Hard, .5f), .4f); S.Vel = S.Vel * .4f + (S.Pos - at).normalized * 1.4f; Unnerve(0, 2 + size); Unnerve(1, 2 + size); Emit(Ev.Zap, at, size, k);
+            if (size > 1.5f && R() < .5f) Blow((Fuse)rng.Next(SimState.FuseCount));
+        }
 
         void StepLife(float dt)
         {
-            int pumps = 0; for (int i = 0; i < 2; i++) if (act[i].Pump && Inside(i) && S.Power > 0) pumps++;
+            int pumps = 0; for (int i = 0; i < 2; i++) if (act[i].Pump && Inside(i) && S.Current) pumps++; if (S.Hull > S.MaxHull) S.Hull = S.MaxHull;
             if (S.Phase == Phase.Dive)
             {
                 var p = Inside(0) ? act[0] : default; float use = (S.LampLit ? .2f : 0) + (S.CabinLit ? .06f : 0) + (S.DriveLive ? .28f * Mathf.Max(Mathf.Abs(p.Z), Mathf.Abs(p.X) * .4f, Mathf.Abs(p.Y) * .5f) : 0) + (drilling ? .3f : 0) + pumps * .15f;
-                S.Power = Mathf.Clamp(S.Power + (1.0f + S.Wind * .6f - use) * dt, 0, 100); S.Air -= .085f * Hard * dt;
+                S.Power = Mathf.Clamp(S.Power + (1.0f + S.Wind * .6f - use) * dt, 0, 100); S.Air -= .085f * Hard * (S.Biome == 1 ? 1.12f : 1) * dt; // it is hard to breathe in the heat
             }
             else S.Power = Mathf.Min(100, S.Power + dt * 3);
             if (S.Air <= 0) { S.Air = 0; End(EndReason.Suffocated); return; }
-            int leaks = S.LeakTotal; S.Water = Mathf.Clamp(S.Water + (leaks * .7f * Hard - pumps * 2.6f - (leaks == 0 ? .1f : 0)) * dt, 0, 100);
-            if (S.Water > 65 && R() < dt * .04f) Blow((Fuse)rng.Next(3)); if (S.Water >= 100) { End(EndReason.Flooded); return; }
+            int leaks = S.LeakTotal; float seep = S.Phase == Phase.Dive ? Mathf.Max(0, 82 - S.MaxHull) * .0055f * Hard : 0; // a worn hull weeps at every seam
+            S.Water = Mathf.Clamp(S.Water + (leaks * .7f * Hard + seep - pumps * 2.6f - (leaks == 0 && seep <= 0 ? .1f : 0)) * dt, 0, 100);
+            if (S.Water > 65 && R() < dt * .04f) Blow((Fuse)rng.Next(SimState.FuseCount)); if (S.Water >= 100) { End(EndReason.Flooded); return; }
             if (S.Phase == Phase.Dive)
             {
                 if ((groanCd -= dt) <= 0) { groanCd = R(14, 34); Emit(Ev.Groan, S.Pos, S.Biome); }
-                bool calm = S.Foe == Foe.None && !S.AnyOut && S.Snag <= 0; if (leaks == 0 && calm && (leakCd -= dt) <= 0) { leakCd = R(110, 160) / Hard; Leak(); }
+                bool calm = S.Foe == Foe.None && !S.AnyOut && S.Snag <= 0; if (leaks == 0 && calm && (leakCd -= dt) <= 0) { leakCd = R(100, 150) / Hard * Mathf.Lerp(.6f, 1, S.MaxHull / 100); Leak(); }
                 // old nets and cables: the ball is stuck fast until someone swims under it with the torch
                 else if (calm && leaks == 0 && !S.AtSite && S.Vel.magnitude > 2 && (snagCd -= dt) <= 0) { snagCd = 9999; S.Snag = 1; S.Vel *= .1f; threatCd = Mathf.Max(threatCd, 14); Emit(Ev.Snagged, S.UnderPos); }
             }
@@ -236,8 +287,10 @@ namespace HadalLine
         {
             var c = S.C[i]; var o = S.C[1 - i]; bool together = Inside(i) && !o.Out, looking = together && S.CabinLit && SimState.Facing(In[i]), met = looking && (Solo || SimState.Facing(In[1 - i]));
             if (c.Panic > 0) { if ((c.Panic -= dt) <= 0) { c.Panic = 0; c.Sanity = 35; Emit(Ev.Calmed, S.Pos, 0, i); } return; }
+            // the music box between the seats: wind it, and for a while it sounds like home
+            if (Inside(i) && act[i].Music) S.Tune = Mathf.Min(TuneTime, S.Tune + dt * 5); if (S.Tune > 0 && Inside(i)) c.Sanity = Mathf.Min(100, c.Sanity + dt * (S.Foe == Foe.None || S.Mode == Mode.Leave ? 3.2f : 1));
             if (S.Phase == Phase.Descent) { c.Sanity = Mathf.Min(100, c.Sanity + dt * (looking ? 4 : .7f)); return; }
-            float fall = .13f + S.Biome * .08f; if (!c.Out && !S.CabinLit) fall += .3f; if (c.Out) fall += .35f; else if (!together) fall += .25f; if (S.Water > 50) fall += .2f; if (S.Foe != Foe.None && S.Mode != Mode.Leave) fall += S.Mode == Mode.Stalk ? .25f : .7f;
+            float fall = .20f + S.Biome * .09f; if (!c.Out && !S.CabinLit) fall += .3f; if (c.Out) fall += .35f; else if (!together) fall += .25f; if (S.Water > 50) fall += .2f; if (S.Foe != Foe.None && S.Mode != Mode.Leave) fall += S.Mode == Mode.Stalk ? .25f : .7f;
             c.Sanity = Mathf.Clamp(c.Sanity + (looking ? met ? 6.5f : 2.5f : -fall * Hard) * dt, 0, 100);
             if (c.Sanity <= 0) { c.Panic = Solo ? 5 : 10; Emit(Ev.Panic, S.Pos, 0, i); S.Scares++; Emit(Ev.Scare, S.Pos, 0, (int)Foe.None | 1 << (8 + i)); }
         }
@@ -251,6 +304,7 @@ namespace HadalLine
             vel = Vector3.Lerp(vel, want + (c.Awake ? Vector3.zero : Vector3.down * .4f), dt * 2.6f); if (reel && !c.Caught) vel = Vector3.Lerp(vel, (s.HatchPos - pos).normalized * 5.5f, dt * 6); pos += vel * dt;
             var d = pos - s.Pos; const float skin = Radius + .5f; if (d.magnitude < skin) { var n = d.sqrMagnitude > .01f ? d.normalized : Vector3.up; pos = s.Pos + n * skin; vel -= n * Mathf.Min(0, Vector3.Dot(vel, n)); }
             float g = w.Height(pos.x, pos.z) + 1.1f; if (pos.y < g) { pos.y = g; if (vel.y < 0) vel.y = 0; }
+            foreach (var q in w.Posts) { var v = Flat(pos - q.Pos); float r = q.R + .45f; if (pos.y < q.Pos.y && v.sqrMagnitude < r * r && v.sqrMagnitude > .001f) { var o2 = v.normalized * (r - v.magnitude); pos.x += o2.x; pos.z += o2.y; } }
             d = pos - s.Pos; if (d.magnitude > Hose) { var n = d.normalized; pos = s.Pos + n * Hose; vel -= n * Mathf.Max(0, Vector3.Dot(vel, n)); }
         }
 
@@ -286,7 +340,7 @@ namespace HadalLine
             for (int k = 0; k < SimState.LeakCount; k++) if (S.Leaks[k] > 0) Try(k, S.LeakPos(k)); if (S.Snag > 0) Try(6, S.UnderPos); if (S.Is(Foe.Hands, Mode.Press)) Try(8, S.UnderPos); if (S.C[1 - i].Out && S.C[1 - i].Caught) Try(7, S.C[1 - i].Pos, 3.4f, 50);
             if (S.Foe == Foe.Suit) { if (S.Mode == Mode.Grip && S.FoeN == i) best = 9; else if (S.Mode == Mode.Stalk || S.Mode == Mode.Grip) Try(9, S.FoePos + Vector3.up, 3.4f, 50); }
             if (best < 0) return;
-            if (best < 6) { S.Leaks[best] -= dt / WeldTime; if (S.Leaks[best] <= 0) { S.Leaks[best] = 0; S.Hull = Mathf.Min(100, S.Hull + 3); Emit(Ev.LeakSealed, S.LeakPos(best), 0, best); } }
+            if (best < 6) { S.Leaks[best] -= dt / (WeldTime * (1 + .2f * Mathf.Min(4, S.Scars[best]))); if (S.Leaks[best] <= 0) { S.Leaks[best] = 0; if (S.Scars[best] < 250) S.Scars[best]++; S.Hull = Mathf.Min(S.MaxHull, S.Hull + 3); Emit(Ev.LeakSealed, S.LeakPos(best), 0, best); } }
             else if (best == 6) { S.Snag -= dt / 5; if (S.Snag <= 0) { S.Snag = 0; Emit(Ev.SnagCut, S.UnderPos); } }
             else if (best == 7) { var m = S.C[1 - i]; m.Free += dt / 2.5f; if (m.Free >= 1) Untangle(1 - i); }
             else if (best == 8) BurnHands(i, dt); else if ((burn += dt) > 1.4f) FoeGo(Mode.Leave);

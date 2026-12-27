@@ -12,7 +12,7 @@ namespace HadalLine
     /// </summary>
     public abstract class Link : IDisposable
     {
-        public const int Version = 4; // both players must match
+        public const int Version = 5; // both players must match
         public struct Packet { public Msg Type; public byte[] Data; }
 
         public readonly ConcurrentQueue<Packet> Inbox = new ConcurrentQueue<Packet>(); public readonly bool IsHost;

@@ -14,7 +14,7 @@ namespace HadalLine
         sealed class Reso { float a, b; readonly float f, q; public Reso(float hz, float damp) { f = 2 * Mathf.Sin(Mathf.PI * hz / Rate); q = damp; } public float Run(float x) { a += f * b; float h = x - a - q * b; b += f * h; return b; } }
 
         public static AudioClip Get(string n) => clips.TryGetValue(n, out var c) && c != null ? c : clips[n] = Make(n);
-        public static readonly string[] All = { "engine", "deep", "pump", "drill", "static", "breath", "heart", "alarm", "leakloop", "listenerloop", "sharkloop", "bubbles", "drag", "weld", "collide", "hit", "roar", "moan", "knock", "boot", "creak", "burst", "groan0", "groan1", "groan2", "trip", "click", "flash", "done", "wrong", "jam", "pulse", "powerup", "telex", "ballast", "box", "whisper", "sting", "storm", "winch", "steam", "flare", "hum", "thunder", "splash", "slap", "scream", "clicks", "tap", "punch", "snap", "whoosh" };
+        public static readonly string[] All = { "engine", "deep", "pump", "drill", "static", "breath", "heart", "alarm", "leakloop", "listenerloop", "sharkloop", "bubbles", "drag", "weld", "collide", "hit", "roar", "moan", "knock", "boot", "creak", "burst", "groan0", "groan1", "groan2", "trip", "click", "flash", "done", "wrong", "jam", "pulse", "powerup", "telex", "ballast", "box", "whisper", "sting", "storm", "winch", "steam", "flare", "hum", "thunder", "splash", "slap", "scream", "clicks", "tap", "punch", "snap", "whoosh", "musicbox", "humming", "buzz", "zap", "allout", "clam", "rumble", "scrape", "song", "choir", "bell" };
         public static void Warm() { foreach (var n in All) Get(n); }
 
         static AudioClip Gen(string n, float len, Func<float, float> f, float peak, bool loop = false)
@@ -24,6 +24,10 @@ namespace HadalLine
             var o = new float[c]; float m = 1e-6f; for (int i = 0; i < c; i++) m = Mathf.Max(m, Mathf.Abs(d[i])); for (int i = 0; i < c; i++) { float v = d[i] / m * peak; if (!loop) v *= Mathf.Clamp01((c - i) / 200f); o[i] = Mathf.Round(v * 1024) / 1024; }
             var a = AudioClip.Create(n, c, 1, Rate, false); a.SetData(o, 0); return a;
         }
+
+        /// <summary>The tune in the box: sixteen bars somebody half remembers. A note number for each beat, 0 is a rest.</summary>
+        static readonly int[] tune = { 76, 0, 72, 69, 0, 72, 76, 0, 74, 71, 0, 0, 74, 0, 71, 68, 0, 71, 74, 0, 72, 69, 0, 0, 69, 0, 72, 76, 0, 81, 80, 0, 76, 77, 0, 74, 76, 0, 72, 71, 0, 68, 69, 0, 0, 0, 0, 0 };
+        static float Hz(int note) => 440 * Mathf.Pow(2, (note - 69) / 12f);
 
         static AudioClip Make(string n)
         {
@@ -84,6 +88,18 @@ namespace HadalLine
                 case "punch": return Gen(n, .5f, t => Sin(95 - 60 * t, t) * 1.5f * Env(t, .001f, .05f) + l3.Run(N()) * 1.4f * Env(t, .001f, .03f) + r3.Run(t > .02f && t < .024f ? 1.4f : 0) * .5f, .95f);
                 case "snap": return Gen(n, .9f, t => N() * Env(t, .0005f, .02f) * 1.4f + r1.Run(t < .01f ? 2 : 0) + (t > .1f ? N() * Env(t - .1f, .0005f, .012f) : 0), .85f);
                 case "whoosh": return Gen(n, 4, t => l2.Run(N()) * 4 * Mathf.Sin(Mathf.Clamp01(t / 4) * 3.14f) + Sin(70 - 11 * t, t) * .8f * Mathf.Sin(Mathf.Clamp01(t / 4) * 3.14f), .9f);
+                // v0.7: a music box, a box of fuses, and what grows round here
+                case "musicbox": { const float beat = .27f; return Gen(n, tune.Length * beat, t => { float s = 0; int i = (int)(t / beat); for (int j = 0; j < 8; j++) { int q = i - j; if (q < 0) continue; int note = tune[q % tune.Length]; float a = t - q * beat; if (note > 0) s += (Sin(Hz(note + 12), a) + .35f * Sin(Hz(note + 12) * 2.76f, a) * Mathf.Exp(-a * 9) + .2f * Sin(Hz(note + 12) * 5.4f, a) * Mathf.Exp(-a * 25)) * Env(a, .001f, .5f); if (q % 6 == 0) s += Sin(Hz(q / 6 % 4 == 1 ? 52 : q / 6 % 4 == 3 ? 53 : 57), a) * .5f * Env(a, .002f, .7f); } return s + (t % .09f < .003f ? N() * .06f : 0); }, .6f, true); }
+                case "humming": return Gen(n, 6.5f, t => { const float beat = .52f; int note = tune[(int)(t / beat) % tune.Length]; if (note > 0) r3.Run(0); float hz = note > 0 ? Hz(note - 12) : Hz(57); ph += hz * (1 + .012f * Sin(5.2f, t)) / Rate; float w = Mathf.Sin(ph * 6.2831853f) + .35f * Mathf.Sin(ph * 12.566f) + .12f * Mathf.Sin(ph * 18.85f); return (w + l3.Run(N()) * .12f) * (note > 0 ? 1 : .35f) * Mathf.Sin(Mathf.Clamp01(t / 6.5f) * 3.14f) * (.7f + .3f * Mathf.Sin(t / beat % 1 * 3.14f)); }, .5f);
+                case "buzz": return Gen(n, 2, t => l3.Run(Mathf.Sign(Sin(100, t)) * .6f + Mathf.Sign(Sin(200.5f, t)) * .3f) + (rng.NextDouble() < .006 ? N() * 2 : 0) + N() * .12f * (Sin(100, t) > .5f ? 1 : 0), .55f, true);
+                case "zap": return Gen(n, 1.1f, t => (N() * (Sin(120, t) > .2f ? 1 : .1f) + Mathf.Sign(Sin(2400 - 1900 * Mathf.Min(1, t * 3), t)) * .4f) * Env(t, .001f, .16f) + (t > .2f && rng.NextDouble() < .01 ? N() * 2 : 0) * Env(t, .01f, .4f) + Sin(55, t) * Env(t, .002f, .15f), .9f);
+                case "allout": return Gen(n, 3.2f, t => l2.Run(Mathf.Repeat(t * (90 * Mathf.Exp(-t * 1.3f)), 1) - .5f) * 2 * Mathf.Clamp01(3.2f - t) + N() * Env(t, .001f, .03f) * 1.5f + Sin(48, t) * Env(t, .002f, .4f), .9f);
+                case "clam": return Gen(n, 1.5f, t => (r1.Run(t < .012f ? 3 : 0) * 1.2f + Sin(70 - 25 * t, t) * 1.4f + l1.Run(N()) * 5) * Env(t, .001f, .2f) + l3.Run(N()) * .6f * Env(t, .01f, .3f), .9f);
+                case "rumble": return Gen(n, 3, t => (l1.Run(N()) * 14 + r1.Run(rng.NextDouble() < .004 ? N() * 3 : 0) * .7f) * Mathf.Sin(Mathf.Clamp01(t / 3) * 3.14f), .9f);
+                case "scrape": return Gen(n, 1.8f, t => (l2.Run(N()) * 2 + r2.Run(N() * .25f) + r1.Run(Mathf.Repeat(t * 31, 1) < .1f ? .8f : 0)) * Mathf.Sin(Mathf.Clamp01(t / 1.8f) * 3.14f) * (.6f + .4f * Sin(3.1f, t)), .8f);
+                case "song": return Gen(n, 11, t => { float e = Mathf.Sin(Mathf.Clamp01(t % 5.5f / 5) * 3.14f), up = t < 5.5f ? 1 : .8f; return (Fm((62 + 40 * Mathf.Sin(t * .9f) * Mathf.Sin(t * .31f) + 2.5f * Sin(3.7f, t)) * up) + .3f * Mathf.Sin(ph * 12.566f + 1) + r1.Run(N() * .03f)) * e * e; }, .85f);
+                case "choir": return Gen(n, 12, t => { float s = 0; int i = 0; foreach (float hz in new[] { 110f, 130.8f, 164.8f, 207.6f, 220f }) { i++; float v = .5f + .5f * Sin(.0833f * i, t + i); s += (Sin(hz * 1.001f, t) + Sin(hz * .996f, t) + .4f * Sin(hz * 2.003f, t)) * v * v; } return s * .3f + r2.Run(N() * .02f) * .6f; }, .5f, true);
+                case "bell": return Gen(n, 6, t => (Sin(98, t) + .6f * Sin(196.7f, t) * Mathf.Exp(-t * .6f) + .5f * Sin(233, t) * Mathf.Exp(-t * .9f) + .35f * Sin(392.5f, t) * Mathf.Exp(-t * 1.8f) + .25f * Sin(538, t) * Mathf.Exp(-t * 3)) * Env(t, .004f, 1.8f), .8f);
                 default: Debug.LogError("No sound " + n); return Gen(n, .1f, _ => 0, 0);
             }
         }

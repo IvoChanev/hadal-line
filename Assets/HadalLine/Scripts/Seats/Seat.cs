@@ -33,13 +33,14 @@ namespace HadalLine
 
     /// <summary>
     /// One of the two chairs. Both face away from the middle of the ball, so each works in its own "forward".
-    /// Most of the fittings are the same on both sides: pump, reel, steam, fuses, keypad, hatch and the dive lever.
+    /// Most of the fittings are the same on both sides: pump, reel, keypad, hatch and the dive lever.
+    /// The fuse box and the music box hang between the two, and there is only one of each.
     /// Either person can also be the one outside, so the swimming lives here too.
     /// </summary>
     public abstract class Seat
     {
         protected static readonly Color32 Ink = new Color32(214, 206, 170, 255), Dark = new Color32(18, 22, 20, 255), Crt = new Color32(120, 255, 160, 255), Dim = new Color32(40, 110, 66, 255), Amber = new Color32(255, 176, 60, 255), Bad = new Color32(255, 70, 50, 255), Off = new Color32(3, 5, 4, 255), Black = new Color32(0, 0, 0, 255);
-        public const int PumpId = 1, HatchId = 2, UseId = 3, ReelId = 4, SteamId = 5, MotorId = 6;
+        public const int PumpId = 1, HatchId = 2, UseId = 3, ReelId = 4, MusicId = 5, MotorId = 6;
         public readonly Transform Root; public readonly List<Knob> Knobs = new List<Knob>(); protected readonly Game G; protected readonly int Idx; public float LookYaw, LookPitch, OutYaw, OutPitch; protected Vector3 Eye; public Knob Hover { get; protected set; } public Knob Holding { get; protected set; }
         protected Crew Me => G.S.C[Idx]; protected Crew Mate => G.S.C[1 - Idx]; protected Role Who => (Role)Idx; protected SeatInput Mine => G.LastIn[Idx];
         protected float fov = 66, shake, lean, homePitch; float nextDraw; readonly List<Gauge> gauges = new List<Gauge>(); readonly Dictionary<string, Transform> levers = new Dictionary<string, Transform>(); readonly Dictionary<string, Func<bool>> switchOn = new Dictionary<string, Func<bool>>();
@@ -59,7 +60,11 @@ namespace HadalLine
 
         protected void Desk()
         {
-            var k = new MeshKit().Col(1.1f, 1.15f, 1.1f); k.Wall(D(-.62f, -.25f, 0), Vector3.right * 1.24f, dashU * .46f, dashN, 14, 6, 2f); k.Wall(D(-.62f, -.25f, 0), Vector3.right * 1.24f, Vector3.down * .4f, Vector3.back, 10, 4, 2f); Kit.Go("dash", Root, k.Build(), Kit.Mat("panel"));
+            var k = new MeshKit().Col(1.1f, 1.15f, 1.1f); k.Wall(D(-.62f, -.25f, 0), Vector3.right * 1.24f, dashU * .46f, dashN, 14, 6, 2f); k.Wall(D(-.62f, -.25f, 0), Vector3.right * 1.24f, Vector3.down * .4f, Vector3.back, 10, 4, 2f); 
+            // closed all round: whoever swims past the window sees the back of it, with its cables and its dust
+            Vector3 T(float x) => D(x, .21f, 0); Vector3 B(float x) => D(x, -.25f, 0); Vector3 L(float x) => D(x, -.25f, 0) + Vector3.down * .4f; Vector3 H(float x) => new Vector3(x, -.98f, 1.02f); Vector3 E(float x) => T(x) + new Vector3(0, -.05f, .05f); const float w = .62f;
+            k.Quad(T(-w), E(-w), E(w), T(w), new Vector3(0, 1, 1), new Rect(0, 0, 2, .1f)); k.Col(.8f, .84f, .8f).Wall(E(-w), Vector3.right * 2 * w, H(-w) - E(-w), Vector3.forward, 10, 6, 2f); k.Quad(L(-w), L(w), H(w), H(-w), Vector3.down, new Rect(0, 0, 2, .5f)); foreach (int s in new[] { -1, 1 }) { k.Quad(T(s * w), B(s * w), H(s * w), E(s * w), Vector3.right * s, new Rect(0, 0, 1, 1)); k.Quad(B(s * w), L(s * w), H(s * w), H(s * w), Vector3.right * s, new Rect(0, 0, 1, 1)); }
+            Kit.Go("dash", Root, k.Build(), Kit.Mat("panel")); k = new MeshKit(); for (int i = 0; i < 7; i++) { float x = -.48f + i * .16f, s = i % 2 * .05f; k.Col(i % 3 == 0 ? new Color(1.6f, .3f, .2f) : i % 3 == 1 ? new Color(.25f, .25f, .3f) : new Color(1.3f, 1.1f, .3f)); Vector3 a = new Vector3(x, -.44f - s, 1.10f), b = new Vector3(x + .05f, -.62f, 1.16f), c = new Vector3(x - .04f + s, -.86f, 1.07f); k.Tube(a, b, .013f, .013f, 5).Tube(b, c, .013f, .013f, 5); k.Col(.6f, .6f, .58f).Box(a, new Vector3(.055f, .055f, .05f)); } k.Col(.9f, .9f, .85f).Box(new Vector3(0, -.70f, 1.075f), new Vector3(.30f, .12f, .04f)); Kit.Go("back of the dash", Root, k.Build(), Kit.Mat("metal", .05f)); Kit.Label("DO NOT OPEN", Root, new Vector3(0, -.70f, 1.10f), Quaternion.Euler(0, 180, 0), .05f, Bad, Dark);
         }
         protected void Screen_(string n, PixelScreen s, float x, float y, float w, float h, Func<string> hint)
         {
@@ -75,7 +80,7 @@ namespace HadalLine
         /// <summary>The same four numbers in front of both of you.</summary>
         protected void Vitals()
         {
-            Dial("HULL", -.52f, .115f, () => G.S.Hull / 100, () => $"HULL {G.S.Hull:0}%", true, false); Dial("AIR", -.52f, -.045f, () => G.S.Air / 100, () => $"AIR IN THE BALL {G.S.Air:0}%", true, false);
+            Dial("HULL", -.52f, .115f, () => G.S.Hull / 100, () => $"HULL {G.S.Hull:0}%   IT CAN NEVER BE MORE THAN {G.S.MaxHull:0}% AGAIN", true, false); Dial("AIR", -.52f, -.045f, () => G.S.Air / 100, () => $"AIR IN THE BALL {G.S.Air:0}%", true, false);
             Dial("WATER", .52f, .115f, () => G.S.Water / 100, () => $"WATER INSIDE {G.S.Water:0}%", false, true); Dial("POWER", .52f, -.045f, () => G.S.Power / 100, () => $"POWER {G.S.Power:0}%", true, false);
         }
         protected void Switch(string n, float x, Func<bool> on, Func<string> hint, Action act, int holdId = -1)
@@ -101,22 +106,21 @@ namespace HadalLine
 
         // ------------------------------------------------------------------ what both seats have
 
-        Transform pump, reel, steam, lever; readonly Transform[] fuses = new Transform[3]; readonly Material[] fuseLamps = new Material[3]; Transform visor;
-        static readonly Vector3 fuseC = new Vector3(-1.03f, -.05f, .66f), padC = new Vector3(1.03f, -.03f, .66f), pumpP = new Vector3(-.76f, -.50f, .52f), reelP = new Vector3(.76f, -.50f, .52f), leverP = new Vector3(-.58f, .84f, .58f), steamP = new Vector3(.58f, .80f, .60f); static readonly Quaternion fuseR = Quaternion.LookRotation(new Vector3(-1.03f, 0, .42f).normalized), padR = Quaternion.LookRotation(new Vector3(1.03f, 0, .42f).normalized);
-        static Vector3 FuseHome(int i) => fuseC + fuseR * new Vector3(-.13f + i * .13f, -.014f, 0);
+        Transform pump, reel, lever, visor;
+        static readonly Vector3 signC = new Vector3(-1.10f, .02f, .60f), padC = new Vector3(1.03f, -.03f, .66f), pumpP = new Vector3(-.76f, -.50f, .52f), reelP = new Vector3(.76f, -.50f, .52f), leverP = new Vector3(-.58f, .84f, .58f); static readonly Quaternion signR = Quaternion.LookRotation(new Vector3(-1.10f, 0, .60f).normalized), padR = Quaternion.LookRotation(new Vector3(1.03f, 0, .42f).normalized);
 
         protected void Shared()
         {
-            // fuses, left wall
-            Vector3 L(float x, float y, float z) => fuseC + fuseR * new Vector3(x, y, z); Kit.Go("fuse box", Root, new MeshKit().At(fuseC, fuseR.eulerAngles).Col(.8f, .85f, .8f).Box(new Vector3(0, 0, .03f), new Vector3(.48f, .42f, .05f)).Build(), Kit.Mat("panel", .06f)); Kit.Label("FUSES", Root, L(0, .175f, 0), fuseR, .046f, Ink, Dark);
-            for (int i = 0; i < 3; i++) { int id = i; string n = ((Fuse)i).ToString().ToUpperInvariant(); float x = -.13f + i * .13f; fuseLamps[i] = Bulb(L(x, .105f, 0), .017f); fuses[i] = Kit.Go("fuse", Root, new MeshKit().Col(1.5f, 1.4f, 1.2f).Box(new Vector3(0, .02f, -.015f), new Vector3(.045f, .09f, .03f)).Build(), Kit.Mat("metal", .3f), FuseHome(i), fuseR).transform; Kit.Label(n, Root, L(x, -.13f, 0), fuseR, .036f, Ink, Dark); Add(L(x, 0, 0), .064f, () => n + (G.S.IsBlown((Fuse)id) ? " FUSE BLOWN - CLICK TO REPLACE" : " FUSE OK"), () => G.Send(Cmd.Fuse, id)); }
+            // the fuse box and the music box hang in the middle, between the two of you
+            for (int i = 0; i < SimState.FuseCount; i++) { var fu = (Fuse)i; string n = fu.ToString().ToUpperInvariant(); Add(Local(Cabin.FuseAt(i)), .066f, () => n + (G.S.HasFuse(fu) ? " FUSE IS IN - CLICK TO PULL IT" : G.S.Load >= SimState.SafeLoad ? " FUSE - THIS WILL OVERLOAD THE BOX" : " FUSE IS OUT - CLICK TO PUSH IT IN"), () => G.Send(Cmd.Fuse, Sim.FuseCode(fu, !G.S.HasFuse(fu)))); }
+            Add(Local(Cabin.MusicAt), .16f, () => G.S.Tune > 0 ? "MUSIC BOX: IT PLAYS" : "WIND THE MUSIC BOX  [HOLD X]", null, true, MusicId);
+            var sign = new PixelScreen(72, 56); sign.Clear(new Color32(206, 190, 140, 255)); sign.Box(0, 0, 72, 56, Dark); sign.TextC(36, 5, "FUSES", Bad, 2); sign.TextC(36, 23, "TWO AT A", Dark); sign.TextC(36, 32, "TIME.", Dark); sign.TextC(36, 44, "<< BOX", Dark); sign.Apply(); Vector3 Q(float x, float y, float z) { var v = signC + signR * new Vector3(x, y, z); return Idx == 0 ? v : new Vector3(-v.x, v.y, v.z); } var sr = Idx == 0 ? signR : Quaternion.LookRotation(new Vector3(1.10f, 0, .60f).normalized); if (Idx == 0) { Kit.Go("sign board", Root, new MeshKit().At(Q(0, 0, .012f), sr.eulerAngles).Col(.6f, .6f, .55f).Box(Vector3.zero, new Vector3(.37f, .30f, .02f)).Build(), Kit.Mat("metal")); Kit.Panel("sign", Root, sign.Tex, Q(0, 0, 0), sr, .345f, .27f, .10f); }
             // keypad, right wall
             Vector3 K(float x, float y, float z) => padC + padR * new Vector3(x, y, z); Kit.Go("keypad", Root, new MeshKit().At(padC, padR.eulerAngles).Col(.8f, .85f, .8f).Box(new Vector3(0, 0, .03f), new Vector3(.37f, .50f, .05f)).Build(), Kit.Mat("panel", .06f)); Kit.Label("STATION CODE", Root, K(0, .215f, 0), padR, .036f, Ink, Dark);
             string keys = "123456789C0"; for (int i = 0; i < keys.Length; i++) { char ch = keys[i]; float x = -.096f + i % 3 * .096f, y = .12f - i / 3 * .096f; var s = new PixelScreen(11, 11); s.Clear(new Color32(150, 145, 120, 255)); s.Box(0, 0, 11, 11, new Color32(80, 78, 66, 255)); s.Text(3, 2, ch.ToString(), Dark); s.Apply(); Kit.Panel("key " + ch, Root, s.Tex, K(x, y, 0), padR, .076f, .076f, .35f); int dgt = ch == 'C' ? -1 : ch - '0'; Add(K(x, y, 0), .044f, () => ch == 'C' ? "CLEAR" : "KEY " + ch, () => G.Send(Cmd.Key, dgt)); }
 
             pump = Wheel("PUMP", pumpP, new Vector3(.8f, .45f, -.3f).normalized, new Color(.5f, 1.1f, 1.4f)); Add(pumpP, .15f, () => $"PUMP THE WATER OUT  [HOLD Q]  {G.S.Water:0}%", null, true, PumpId);
             reel = Wheel("REEL IN", reelP, new Vector3(-.8f, .45f, -.3f).normalized, new Color(1.4f, 1.1f, .4f)); Add(reelP, .15f, () => Mate.Out ? "REEL YOUR PARTNER IN  [HOLD R]" : "REEL (NOBODY IS OUTSIDE)", null, true, ReelId);
-            steam = Wheel("STEAM", steamP, new Vector3(-.55f, -.6f, -.55f).normalized, new Color(1.7f, .35f, .25f), .10f); Add(steamP, .13f, () => "STEAM OVER THE HULL  [HOLD X]", null, true, SteamId);
             var lq = Quaternion.LookRotation(new Vector3(-.55f, .55f, .6f).normalized); Kit.Go("lever box", Root, new MeshKit().At(leverP + lq * new Vector3(0, 0, .05f), lq.eulerAngles).Col(.8f, .8f, .75f).Box(Vector3.zero, new Vector3(.15f, .20f, .06f)).Build(), Kit.Mat("warn", .1f)); lever = Kit.Go("dive lever", Root, new MeshKit().Col(2, .4f, .2f).Tube(Vector3.zero, new Vector3(0, 0, -.13f), .012f, .012f, 6).Ball(new Vector3(0, 0, -.14f), Vector3.one * .026f, 7, 5).Build(), Kit.Mat("white", .16f), leverP, lq).transform; Kit.Label("GO DEEPER", Root, leverP + lq * new Vector3(0, -.13f, .01f), lq, .036f, Black, new Color32(210, 160, 40, 255)); Add(leverP + lq * new Vector3(0, 0, -.05f), .12f, () => Here(SiteKind.Drop) ? G.Solo ? "GO DEEPER  [HOLD E]" : "GO DEEPER, BOTH TOGETHER  [HOLD E]" : "DIVE LEVER (FIND THE HOLE FIRST)", null, true, UseId);
             Add(Local(SimState.HatchDir) * (Cabin.R - .24f), .21f, () => G.S.Is(Foe.Suit, Mode.Press) ? "HOLD IT SHUT!  [HOLD G]" : "GO OUTSIDE  [HOLD G]", null, true, HatchId);
             // your partner's head, when you have turned round
@@ -134,8 +138,7 @@ namespace HadalLine
         {
             var s = G.S; var i = Mine; bool inside = !Me.Out; foreach (var g in gauges) { float v = Mathf.Clamp01(g.Value()); g.Shown = Mathf.Lerp(g.Shown, v + (UnityEngine.Random.value - .5f) * .012f, dt * 6); g.Needle.localRotation = DashRot * Quaternion.Euler(0, 0, 135 - g.Shown * 270); }
             foreach (var kv in switchOn) levers[kv.Key].localRotation = DashRot * Quaternion.Euler(kv.Value() ? 32 : -32, 0, 0);
-            if (inside && i.Pump) pump.Rotate(0, 0, -420 * dt, Space.Self); if (inside && i.Reel && Mate.Out) reel.Rotate(0, 0, -380 * dt, Space.Self); if (inside && i.Steam) steam.Rotate(0, 0, -520 * dt, Space.Self); lever.localRotation = Quaternion.Slerp(lever.localRotation, Quaternion.LookRotation(new Vector3(-.55f, .55f, .6f).normalized) * Quaternion.Euler(inside && i.Use && Here(SiteKind.Drop) ? 45 : -35, 0, 0), dt * 9);
-            for (int k = 0; k < 3; k++) { bool b = s.IsBlown((Fuse)k); fuseLamps[k].SetColor("_Color", b ? new Color(1, .08f, .03f) * (Mathf.Repeat(Time.time * 2, 1) < .5f ? 1 : .2f) : new Color(.1f, .9f, .25f)); fuseLamps[k].SetFloat("_Emission", b ? 1.6f : .5f); fuses[k].localPosition = Vector3.Lerp(fuses[k].localPosition, FuseHome(k) + (b ? Vector3.down * .035f : Vector3.zero), dt * 14); }
+            if (inside && i.Pump) pump.Rotate(0, 0, -420 * dt, Space.Self); if (inside && i.Reel && Mate.Out) reel.Rotate(0, 0, -380 * dt, Space.Self); lever.localRotation = Quaternion.Slerp(lever.localRotation, Quaternion.LookRotation(new Vector3(-.55f, .55f, .6f).normalized) * Quaternion.Euler(inside && i.Use && Here(SiteKind.Drop) ? 45 : -35, 0, 0), dt * 9);
             Moving(dt); if (Time.time >= nextDraw) { nextDraw = Time.time + .09f; DrawScreens(); }
         }
         protected abstract void Moving(float dt);
@@ -152,7 +155,7 @@ namespace HadalLine
             if (Me.Out) { Swim(ref i, dt, diver); return i; } Sit(dt); i.LookYaw = LookYaw; i.LookPitch = LookPitch; if (G.Bot) return i; bool H(Key k, int id) => Inp.Held(k) || Holding?.Id == id;
             if (G.S.Phase == Phase.Lobby) { if (Inp.Down(Key.R)) G.Send(Cmd.Ready); if (Inp.Down(Key.Tab) && !G.Solo) G.Send(Cmd.Swap); int l = Inp.Digit(); if (l >= 1 && l <= 3) G.Send(Cmd.Level, l - 1); }
             else { int d = Inp.Digit(); if (d >= 0) G.Send(Cmd.Key, d); if (Inp.Down(Key.Backspace)) G.Send(Cmd.Key, -1); }
-            i.Use = H(Key.E, UseId); i.Pump = H(Key.Q, PumpId); i.Hatch = H(Key.G, HatchId); i.Reel = H(Key.R, ReelId); i.Steam = H(Key.X, SteamId); Own(ref i); return i;
+            i.Use = H(Key.E, UseId); i.Pump = H(Key.Q, PumpId); i.Hatch = H(Key.G, HatchId); i.Reel = H(Key.R, ReelId); i.Music = H(Key.X, MusicId); Own(ref i); return i;
         }
 
         void Swim(ref SeatInput i, float dt, Vector3 diver)
@@ -190,12 +193,12 @@ namespace HadalLine
             if (Me.Out) { HudOutside(h); return; }
             int cx = h.W / 2, cy = h.H / 2; var col = Hover != null ? new Color32(255, 230, 170, 255) : new Color32(150, 150, 140, 255); h.Px(cx, cy, col); if (Hover != null) { h.Px(cx - 2, cy, col); h.Px(cx + 2, cy, col); h.Px(cx, cy - 2, col); h.Px(cx, cy + 2, col); string t = Hover.Hint(); int w = PixelScreen.Width(t) + 6; h.Shade(cx - w / 2, cy + 12, w, 11, Black, .7f); h.TextC(cx, cy + 14, t, col); }
             var s = G.S; int line = 0; void B(string t, float v, Color32 c) { Bar(h, t, v, c, line * 13); line++; } if (s.Phase != Phase.Dive) return;
-            if (Me.Hatch > 0) B("OPENING THE HATCH", Me.Hatch, Amber); if (s.Plunge > 0) B("GOING DEEPER", s.Plunge, Amber);
+            if (s.Load > SimState.SafeLoad) B("OVERLOAD", s.Overload / Sim.OverloadTime, Mathf.Repeat(Time.time, .3f) < .15f ? Bad : Amber); else if (Mine.Music) B("MUSIC BOX", s.Tune / Sim.TuneTime, Amber); if (Me.Hatch > 0) B("OPENING THE HATCH", Me.Hatch, Amber); if (s.Plunge > 0) B("GOING DEEPER", s.Plunge, Amber);
             if (s.Mode == Mode.Press || s.Mode == Mode.Grip) switch (s.Foe)
                 {
                     case Foe.Suit: if (s.Mode == Mode.Grip) break; B("HATCH FORCED", s.Danger, Bad); B("SHAKING IT OFF", s.Ward, Crt); break;
                     case Foe.Lamprey: B("GLASS CRACKING", s.Danger, Bad); break; case Foe.Squid: B("IT LOSES INTEREST", s.Ward, Crt); break; case Foe.Listener: B("IT HEARS US", s.Danger, Bad); B("IT MOVES ON", s.Ward, Crt); break;
-                    case Foe.Crab: B("HULL CRACKING", s.Danger, Bad); B("STEAM", s.Ward, Crt); break; case Foe.Passenger: B("IT LEANS CLOSER", s.Danger, Bad); B("IT IS FADING", s.Ward, Crt); break; case Foe.Hands: B("PULLED DOWN", s.Danger, Bad); B("LETTING GO", s.Ward, Crt); break;
+                    case Foe.Crab: B("HULL CRACKING", s.Danger, Bad); B("LETTING GO", s.Ward, Crt); break; case Foe.Passenger: B("IT LEANS CLOSER", s.Danger, Bad); B("IT IS FADING", s.Ward, Crt); break; case Foe.Hands: B("PULLED DOWN", s.Danger, Bad); B("LETTING GO", s.Ward, Crt); break;
                 }
             if (line >= 3) return; if (Here(SiteKind.Core) && (s.Job > 0 || s.Heat > 0)) { B("DRILL", s.Job, Crt); B(s.Heat > .78f ? "TOO HOT" : "HEAT", s.Heat, s.Heat > .78f ? Bad : Amber); if (Idx == 0 && !G.Solo) B("COOLANT", s.Coolant, new Color32(90, 170, 255, 255)); }
             else if (Here(SiteKind.Specimen) && s.Job > 0) B("EXPOSING THE PHOTO", s.Job, Crt); else if (Here(SiteKind.Relay)) h.TextC(cx, 176, CodeText(), Me.CodeOk ? Crt : Amber, 2);

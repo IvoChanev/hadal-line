@@ -10,7 +10,10 @@ namespace HadalLine
         readonly List<Vector3> v = new List<Vector3>(), n = new List<Vector3>(); readonly List<Vector2> uv = new List<Vector2>();
         readonly List<Color> c = new List<Color>(); readonly List<int> t = new List<int>();
         public Matrix4x4 M = Matrix4x4.identity; public Color Tint = Color.white; public float UvScale = 1f;
+        /// <summary>How far a corner leans in the current: grows with its distance from the root height. Zero for anything stiff.</summary>
+        public float Sway, Root; readonly List<Vector2> sway = new List<Vector2>();
 
+        public bool Empty => v.Count == 0;
         public MeshKit At(Vector3 p, Vector3 euler = default, float s = 1f) { M = Matrix4x4.TRS(p, Quaternion.Euler(euler), Vector3.one * s); return this; }
         public MeshKit Col(Color k) { Tint = k; return this; }
         public MeshKit Col(float r, float g, float b) { Tint = new Color(r, g, b); return this; }
@@ -23,7 +26,7 @@ namespace HadalLine
             Vector2 ua = new Vector2(r.xMin, r.yMin), ub = new Vector2(r.xMin, r.yMax), ud = new Vector2(r.xMax, r.yMax), ue = new Vector2(r.xMax, r.yMin);
             bool flip = Vector3.Dot(nn, face) < 0; nn = (flip ? -nn : nn).normalized;
             v.Add(a); v.Add(b); v.Add(d); v.Add(e); uv.Add(ua * UvScale); uv.Add(ub * UvScale); uv.Add(ud * UvScale); uv.Add(ue * UvScale);
-            for (int i = 0; i < 4; i++) { n.Add(nn); c.Add(Tint); }
+            for (int i = 0; i < 4; i++) { n.Add(nn); c.Add(Tint); sway.Add(Sway > 0 ? new Vector2(Mathf.Abs(v[s + i].y - Root) * Sway, 0) : Vector2.zero); }
             if (flip) { t.Add(s); t.Add(s + 2); t.Add(s + 1); t.Add(s); t.Add(s + 3); t.Add(s + 2); }
             else { t.Add(s); t.Add(s + 1); t.Add(s + 2); t.Add(s); t.Add(s + 2); t.Add(s + 3); }
             return this;
@@ -91,7 +94,7 @@ namespace HadalLine
         public Mesh Build(string name = "kit")
         {
             var m = new Mesh { name = name, indexFormat = v.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
-            m.SetVertices(v); m.SetNormals(n); m.SetUVs(0, uv); m.SetColors(c); m.SetTriangles(t, 0); m.RecalculateBounds(); return m;
+            m.SetVertices(v); m.SetNormals(n); m.SetUVs(0, uv); m.SetUVs(1, sway); m.SetColors(c); m.SetTriangles(t, 0); m.RecalculateBounds(); return m;
         }
     }
 
@@ -100,23 +103,28 @@ namespace HadalLine
         static readonly Dictionary<string, Texture2D> texs = new Dictionary<string, Texture2D>(); static readonly Dictionary<string, Material> mats = new Dictionary<string, Material>(); static Shader ps1;
         public static Shader Load(string n) { var s = Resources.Load<Shader>("Hadal/" + n); if (s == null) Debug.LogError("Missing shader Hadal/" + n); return s; }
 
+        /// <summary>On while the sea is being built: whatever is made then stays outside the ball, even when the two overlap.</summary>
+        public static bool Outdoors;
+        /// <param name="twoSided">Only a note that this is a thin sheet. Every surface is drawn from both sides anyway.</param>
         public static Material Mat(string tex, float emission = 0, bool pixelLit = false, bool twoSided = false, float affine = .6f, float snap = 1f)
         {
-            string key = $"{tex}|{emission}|{pixelLit}|{twoSided}|{affine}|{snap}"; if (mats.TryGetValue(key, out var m) && m != null) return m;
-            m = Mat(Tex(tex), emission); m.SetFloat("_PixelLit", pixelLit ? 1 : 0); m.SetFloat("_Cull", twoSided ? 0 : 2); m.SetFloat("_Affine", affine); m.SetFloat("_Snap", snap); mats[key] = m; return m;
+            string key = $"{Outdoors}|{tex}|{emission}|{pixelLit}|{twoSided}|{affine}|{snap}"; if (mats.TryGetValue(key, out var m) && m != null) return m;
+            m = Mat(Tex(tex), emission); m.SetFloat("_PixelLit", pixelLit ? 1 : 0); m.SetFloat("_Thin", twoSided ? 1 : 0); m.SetFloat("_Affine", affine); m.SetFloat("_Snap", snap); mats[key] = m; return m;
         }
         public static Material Mat(Texture t, float emission = 0)
         {
-            if (ps1 == null) ps1 = Load("PS1"); var m = new Material(ps1); m.SetTexture("_MainTex", t); m.SetFloat("_Emission", emission); return m;
+            if (ps1 == null) ps1 = Load("PS1"); var m = new Material(ps1); m.SetTexture("_MainTex", t); m.SetFloat("_Emission", emission); m.SetFloat("_Outdoors", Outdoors ? 1 : 0); return m;
         }
         public static Material Blend(Texture t, Color col, float emission, bool additive)
         {
-            var m = Mat(t, emission); m.SetColor("_Color", col); m.SetFloat("_Cull", 0); m.SetFloat("_ZWrite", 0); m.SetFloat("_Src", additive ? 1 : 5); m.SetFloat("_Dst", additive ? 1 : 10); m.renderQueue = 3000; return m;
+            var m = Mat(t, emission); m.SetColor("_Color", col); m.SetFloat("_Thin", 1); m.SetFloat("_ZWrite", 0); m.SetFloat("_Src", additive ? 1 : 5); m.SetFloat("_Dst", additive ? 1 : 10); m.renderQueue = 3000; return m;
         }
+        /// <summary>A mesh without a second set of coordinates would borrow the first one, and wave like seaweed.</summary>
+        static void Stiff(Mesh m) { if (!m.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1)) m.uv2 = new Vector2[m.vertexCount]; }
         public static GameObject Go(string name, Transform parent, Mesh mesh = null, Material mat = null, Vector3 pos = default, Quaternion? rot = null)
         {
             var g = new GameObject(name); g.transform.SetParent(parent, false); g.transform.localPosition = pos; g.transform.localRotation = rot ?? Quaternion.identity;
-            if (mesh != null) { g.AddComponent<MeshFilter>().sharedMesh = mesh; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false; r.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off; }
+            if (mesh != null) { Stiff(mesh); g.AddComponent<MeshFilter>().sharedMesh = mesh; var r = g.AddComponent<MeshRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; r.receiveShadows = false; r.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off; }
             return g;
         }
         /// <summary>Flat screen or label: a unit quad facing local -Z, scaled to size.</summary>
@@ -169,11 +177,15 @@ namespace HadalLine
                     case "water": { float k = Mathf.Abs(Tile(u, v, 7, 31) - .5f); c = new Color(.20f, .34f, .33f) * (k < .03f ? 1.25f : .62f + a * .5f + b * .15f); c.a = .72f; break; }
                     case "jet": { float k = .35f + Tile(u, v * .25f, 22, 3) * .9f; c = new Color(k, k, k, Mathf.Clamp01(k * 1.1f - .25f)); break; }
                     case "spark": { float d = Mathf.Clamp01(1 - 2 * new Vector2(u - .5f, v - .5f).magnitude); c = Color.white * (d * d); c.a = d; break; }
+                    case "coral": { float k = .34f + b * .30f; float pore = Tile(u, v, 24, 41); c = new Color(k, k, k); if (pore > .60f) c *= .45f; if (a > .6f) c *= 1.3f; break; }
+                    case "stone": { float k = .30f + b * .18f; c = new Color(k, k * .98f, k * 1.03f); if (Mathf.Abs(g - .5f) < .012f) c *= .5f; if (y % 32 < 2 || (x + y / 32 * 16) % 32 < 2) c *= .62f; if (a > .62f) c *= .75f; break; }
+                    case "wood": { float k = .20f + Tile(u, v * .3f, 18, 9) * .22f; c = new Color(k * 1.2f, k * .85f, k * .55f); if (x % 16 < 1) c *= .45f; break; }
+                    case "glass": { float k = .4f + b * .3f; c = new Color(k, k, k, .55f + a * .35f); break; }
                     case "warn": { bool s = (x + y) / 8 % 2 == 0; c = s ? new Color(.5f, .38f, .05f) : new Color(.06f, .06f, .05f); c *= .6f + b * .6f; c.a = 1; break; }
                     case "white": break;
                     default: Debug.LogError("No texture " + n); break;
                 }
-                if (n != "water" && n != "spark" && n != "jet") c.a = 1; px[y * S + x] = c;
+                if (n != "water" && n != "spark" && n != "jet" && n != "glass") c.a = 1; px[y * S + x] = c;
             }
             t.SetPixels(px); t.Apply(false); texs[n] = t; return t;
         }

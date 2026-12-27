@@ -9,7 +9,7 @@ namespace HadalLine
     ///   LAMPREYS   stuck to both windows: everybody punches their own glass
     ///   SQUID      every light off, hands off
     ///   LISTENER   blind: no motor, no pump, no talking. A flare draws it away
-    ///   CRAB       both pull the steam valve at the same time
+    ///   CRAB       shock it again and again before its grip recovers. The engineer winds the motor to charge faster
     ///   ANGLER     its light bends the pilot's arrow. The sonar knows better: turn away
     ///   PASSENGER  a third person in the ball. Turn round and look at each other until it is gone
     ///   HANDS      hold the ball down. One swims under and burns them, the other pulls up
@@ -29,7 +29,7 @@ namespace HadalLine
         /// <summary>It got you. Everyone in the mask sees it up close. They grow bolder: every hit costs more than the one before.</summary>
         void Strike(float hull, bool leak, float nerves = 20, int who = 3)
         {
-            struck = true; S.Hull -= hull * Mathf.Lerp(1, Hard, .6f) * (1 + .22f * hits++); if (leak) Leak(); S.Scares++; Emit(Ev.Scare, S.FoePos, hull, (int)S.Foe | who << 8); for (int i = 0; i < 2; i++) if ((who >> i & 1) == 1) Unnerve(i, nerves);
+            struck = true; Damage(hull * Mathf.Lerp(1, Hard, .6f) * (1 + .16f * hits++)); if (leak) Leak(); S.Scares++; Emit(Ev.Scare, S.FoePos, hull, (int)S.Foe | who << 8); for (int i = 0; i < 2; i++) if ((who >> i & 1) == 1) Unnerve(i, nerves);
         }
 
         // ------------------------------------------------------------------ who comes next
@@ -90,10 +90,10 @@ namespace HadalLine
             switch (S.Foe)
             {
                 case Foe.Shark: if (S.Mode != Mode.Press) break; if (S.FoeRange < ShockRange) { S.FoeN--; Emit(Ev.FoeHurt, S.FoePos, S.FoeN, (int)Foe.Shark); if (S.FoeN <= 0) FoeGo(Mode.Leave); else PickRush(); } else Say("TOO EARLY! LET IT GET CLOSER"); break;
-                case Foe.Squid: if (S.Mode == Mode.Press) FoeGo(Mode.Grip); else if (S.Mode == Mode.Grip) { S.Hull -= 4 * Hard; S.Ward = 0; Say("IT SQUEEZES HARDER"); } break;
+                case Foe.Squid: if (S.Mode == Mode.Press) FoeGo(Mode.Grip); else if (S.Mode == Mode.Grip) { Damage(4 * Hard); S.Ward = 0; Say("IT SQUEEZES HARDER"); } break;
                 case Foe.Listener: if (S.Mode == Mode.Press) { S.Danger += .45f; Say("IT HEARD THAT"); } break;
                 case Foe.Angler: if (S.FoeRange < ShockRange) { Emit(Ev.FoeHurt, S.FoePos, 0, (int)Foe.Angler); FoeGo(Mode.Leave); } break;
-                case Foe.Lamprey: Say("THEY LIKE IT"); break; case Foe.Crab: Say("ITS SHELL IS TOO THICK"); break;
+                case Foe.Lamprey: Say("THEY LIKE IT"); break; case Foe.Crab: if (S.Mode == Mode.Press) { S.Ward += .45f; Emit(Ev.FoeHurt, S.FoePos, S.Ward < 1 ? 1 : 0, (int)Foe.Crab); if (S.Ward >= 1) FoeGo(Mode.Leave); } break;
             }
         }
 
@@ -133,7 +133,7 @@ namespace HadalLine
                     if (prey >= 0 && d < 2.2f) { Hurt(prey, 42); S.C[prey].Vel += S.FoeDir * 7; Strike(0, false, 20, 1 << prey); FoeGo(Mode.Leave); }
                     else if (prey < 0 && d < 3.4f)
                     {
-                        Strike(14, true); if (R() < .4f * Hard) Leak(); S.YawVel = R(90, 190) * (R() < .5f ? -1 : 1); S.Vel += S.FoeDir * 4.5f; if (R() < .75f) Blow((Fuse)rng.Next(2)); if (R() < .2f * Hard) Blow(Fuse.Shock); FoeGo(Mode.Leave);
+                        Strike(14, true); if (R() < .4f * Hard) Leak(); S.YawVel = R(90, 190) * (R() < .5f ? -1 : 1); S.Vel += S.FoeDir * 4.5f; for (int q = 0; q < SimState.FuseCount; q++) if (R() < .5f) Blow((Fuse)q); FoeGo(Mode.Leave);
                     }
                     else if (foeT > 12) FoeGo(Mode.Leave); break;
                 case Mode.Leave: MoveFoe(S.FoePos + (S.FoePos - S.Pos).normalized * 40 + Vector3.up * 12, 19, 2.4f, dt); if (foeT > 5) Gone(); break;
@@ -215,7 +215,7 @@ namespace HadalLine
                     S.FoePos = Vector3.Lerp(S.FoePos, S.Pos + f * SquidGap, dt * 1.8f); S.FoeDir = Vector3.Slerp(S.FoeDir, side, dt * 1.8f).normalized; if (foeT < 2.5f) break;
                     if (hidden) { S.Ward += dt / 5.5f; S.Danger = To(S.Danger, 0, dt * .1f); } else S.Danger += dt / 4.2f * Hard; if (S.Ward >= 1) FoeGo(Mode.Leave); else if (S.Danger >= 1) { S.Ward = 0; Strike(3, false, 18); strikeCd = 4; FoeGo(Mode.Grip); } break;
                 case Mode.Grip:
-                    S.FoePos = Vector3.Lerp(S.FoePos, S.Pos + f * SquidGap, dt * 4); S.FoeDir = Vector3.Slerp(S.FoeDir, side, dt * 4).normalized; S.Hull -= 1.3f * Hard * dt; S.YawVel += Mathf.Sin(S.Time * 1.9f) * 26 * dt; if ((strikeCd -= dt) <= 0) { strikeCd = R(7, 10) / Hard; Leak(); }
+                    S.FoePos = Vector3.Lerp(S.FoePos, S.Pos + f * SquidGap, dt * 4); S.FoeDir = Vector3.Slerp(S.FoeDir, side, dt * 4).normalized; Damage(1.3f * Hard * dt); S.YawVel += Mathf.Sin(S.Time * 1.9f) * 26 * dt; if ((strikeCd -= dt) <= 0) { strikeCd = R(7, 10) / Hard; Leak(); }
                     S.Ward = Mathf.Clamp01(S.Ward + (hidden ? dt / 4.5f : -dt / 8)); if (S.Ward >= 1 || foeT > 26) FoeGo(Mode.Leave); break;
                 default: S.FoePos += (S.FoeDir * -5 + Vector3.up * 3 + f * 5) * dt * Mathf.Min(2, foeT); S.Danger = 0; if (foeT > 6) Gone(); break;
             }
@@ -224,7 +224,7 @@ namespace HadalLine
         // ------------------------------------------------------------------ 5. the listener: it has no eyes
 
         /// <summary>Anything that makes a sound out there or in here, talking included.</summary>
-        public bool Noisy => S.DriveLive && Inside(0) && !act[0].Still || Inside(1) && act[1].Z > .5f || drilling || S.C[0].Welding || S.C[1].Welding || act[0].Steam || act[1].Steam || S.Power > 0 && (act[0].Pump && Inside(0) || act[1].Pump && Inside(1)) || act[0].Noise || act[1].Noise || act[0].Hatch || act[1].Hatch;
+        public bool Noisy => S.DriveLive && Inside(0) && !act[0].Still || Inside(1) && act[1].Z > .5f || drilling || S.C[0].Welding || S.C[1].Welding || act[0].Music || act[1].Music || S.Tune > 0 || S.Power > 0 && (act[0].Pump && Inside(0) || act[1].Pump && Inside(1)) || act[0].Noise || act[1].Noise || act[0].Hatch || act[1].Hatch;
 
         void Listener(float dt)
         {
@@ -242,7 +242,7 @@ namespace HadalLine
             }
         }
 
-        // ------------------------------------------------------------------ 6. the crab: scald it off, together
+        // ------------------------------------------------------------------ 6. the crab: shock it until it lets go
 
         void Crab(float dt)
         {
@@ -251,10 +251,8 @@ namespace HadalLine
                 case Mode.Stalk: S.FoePos = Vector3.Lerp(S.FoePos, S.Pos + S.Rot * new Vector3(0, 1.9f, .6f), dt * Mathf.Min(3, foeT * .6f)); if (foeT > 5.5f) FoeGo(Mode.Press); break;
                 case Mode.Press:
                 {
-                    S.FoePos = S.Pos + S.Rot * new Vector3(0, 1.9f, .6f); bool a = act[0].Steam && Inside(0) && S.Power > 0, b = act[1].Steam && Inside(1) && S.Power > 0, both = a && b || (Solo || S.AnyOut) && (a || b); S.FoeLit = a || b;
-                    S.Ward = Mathf.Max(0, S.Ward + (both ? dt / (S.AnyOut && !Solo ? 7 : 3.2f) : -dt / 9)); S.Danger += dt / 20 * Hard; if ((stepCd -= dt) <= 0) { stepCd = R(.5f, 1.6f); Emit(Ev.FoeStep, S.FoePos, S.Danger, (int)Foe.Crab); }
-                    if (S.Ward >= 1) { Emit(Ev.FoeHurt, S.FoePos, 0, (int)Foe.Crab); FoeGo(Mode.Leave); }
-                    else if (S.Danger >= 1) { S.Danger = .15f; Strike(9, true, 18); Blow((Fuse)rng.Next(3)); if (++strikes >= 2) FoeGo(Mode.Leave); } break;
+                    S.FoePos = S.Pos + S.Rot * new Vector3(0, 1.9f, .6f); S.FoeLit = S.ShockCd > 2.2f && S.Ward > .1f; S.Ward = Mathf.Max(0, S.Ward - dt / 14); S.Danger += dt / 20 * Hard; if ((stepCd -= dt) <= 0) { stepCd = R(.5f, 1.6f); Emit(Ev.FoeStep, S.FoePos, S.Danger, (int)Foe.Crab); }
+                    if (S.Danger >= 1) { S.Danger = .15f; Strike(9, true, 18); Blow((Fuse)rng.Next(SimState.FuseCount)); if (++strikes >= 2) FoeGo(Mode.Leave); } break;
                 }
                 default: S.FoePos += (S.Rot * new Vector3(4, 0, -2) + Vector3.down * foeT * 2) * dt; if (foeT > 4) Gone(); break;
             }
@@ -313,7 +311,7 @@ namespace HadalLine
             switch (S.Mode)
             {
                 case Mode.Stalk: S.Vel *= 1 - dt * .8f; if (foeT > 4) FoeGo(Mode.Press); break;
-                case Mode.Press: S.FoeLit = act[0].Y > .5f && Inside(0) || act[1].Steam && Inside(1); S.Danger += dt / 38 * Hard; S.Ward = Mathf.Max(0, S.Ward - dt / 60); if (S.Danger >= 1) { S.Danger = .2f; Strike(12, true, 20); if (++strikes >= 2) FoeGo(Mode.Leave); } break;
+                case Mode.Press: S.FoeLit = S.DriveLive && (act[0].Y > .5f && Inside(0) || act[1].Z > .5f && Inside(1)); S.Danger += dt / 38 * Hard; S.Ward = Mathf.Max(0, S.Ward - dt / 60); if (S.Danger >= 1) { S.Danger = .2f; Strike(12, true, 20); if (++strikes >= 2) FoeGo(Mode.Leave); } break;
                 default: S.Danger = To(S.Danger, 0, dt); if (foeT > 4) Gone(); break;
             }
         }

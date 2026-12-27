@@ -15,11 +15,35 @@ namespace HadalLine
         public string Name, Line; public float Top, Floor, Rough, Wall; public Color Water, Rock; public float Fog;
         public static readonly Biome_[] All =
         {
-            new Biome_ { Name = "THE GRAVEYARD", Line = "EVERY SHIP THAT NEVER CAME HOME", Top = 0, Floor = 640, Rough = .8f, Wall = 19, Water = new Color(.0040f, .021f, .024f), Rock = new Color(.95f, 1.06f, .92f), Fog = .023f },
+            new Biome_ { Name = "THE JELLYFISH PATCHES", Line = "SOMETHING SOFT GROWS ON EVERY SHIP THAT SANK", Top = 0, Floor = 640, Rough = .8f, Wall = 19, Water = new Color(.0045f, .026f, .031f), Rock = new Color(.95f, 1.06f, .92f), Fog = .023f },
             new Biome_ { Name = "THE FURNACE", Line = "THE SEA FLOOR IS BURNING", Top = 640, Floor = 3900, Rough = 1, Wall = 15, Water = new Color(.0100f, .0022f, .0008f), Rock = new Color(1.05f, .68f, .55f), Fog = .026f },
             new Biome_ { Name = "THE CATHEDRAL", Line = "SOMETHING BUILT THIS", Top = 3900, Floor = 10400, Rough = 1.25f, Wall = 9, Water = new Color(.0030f, .0018f, .0070f), Rock = new Color(1.35f, 1.28f, 1.45f), Fog = .025f }
         };
         public const float Bottom = 10935;
+    }
+
+    /// <summary>One jellyfish. It drifts round its own spot, and where it is follows from the clock alone.</summary>
+    public struct Jelly
+    {
+        public Vector3 Home; public float Size, Phase, Roam; public int Kind;
+        public Vector3 At(float t) { float w = .10f + .16f / (1 + Size); return Home + new Vector3(Mathf.Sin(t * w + Phase) * Roam, Mathf.Sin(t * w * 1.7f + Phase * 2) * .9f, Mathf.Cos(t * w * .8f + Phase) * Roam); }
+        public float Tail => Size * 3.4f;
+        /// <summary>The bell, or the curtain of threads under it.</summary>
+        public bool Touches(Vector3 p, float r, float t) { var d = p - At(t); if (d.magnitude < r + Size * .85f) return true; return d.y < 0 && d.y > -Tail - r * .5f && new Vector2(d.x, d.z).magnitude < Size * .55f + r * .8f; }
+    }
+
+    /// <summary>A chimney that blows steam on its own clock, with a warning before it does.</summary>
+    public struct Vent
+    {
+        public const float Blow = 3.4f, Warn = 1.9f, Reach = 17f, Wide = 2.1f; public Vector3 Pos; public float Period, Phase, Size;
+        float Clock(float t) => Mathf.Repeat(t + Phase, Period);
+        public int Turn(float t) => Mathf.FloorToInt((t + Phase) / Period);
+        public bool Blowing(float t) => Clock(t) < Blow;
+        /// <summary>0 to 1 while it rumbles, just before it goes.</summary>
+        public float Rumble(float t) => Mathf.Clamp01((Clock(t) - Period + Warn) / Warn);
+        /// <summary>How hard it is blowing right now.</summary>
+        public float Force(float t) { float c = Clock(t); return c >= Blow ? 0 : Mathf.Clamp01(c * 3) * Mathf.Clamp01((Blow - c) * 1.4f); }
+        public bool Holds(Vector3 p, float r) { var d = p - Pos; return d.y > -2 && d.y < Reach && new Vector2(d.x, d.z).magnitude < Wide + d.y * .09f + r * .6f; }
     }
 
     public struct Species { public bool Tall; public int Arms; public bool Eyes; }
@@ -45,6 +69,13 @@ namespace HadalLine
         public readonly int[] Code = new int[2];     // what each seat has to type. Only ever shown to the other one
         /// <summary>Which job comes first, second... The drop is always last.</summary>
         public readonly int[] Order = new int[SimState.SiteCount];
+        public readonly List<Jelly> Jellies = new List<Jelly>(); public readonly List<Vent> Vents = new List<Vent>();
+        /// <summary>Things that stand on the bottom and do not move out of the way: pillars and chimneys. Pos is the middle of the top.</summary>
+        public struct Post { public Vector3 Pos; public float R; public bool Whole, Gate; } public readonly List<Post> Posts = new List<Post>();
+        /// <summary>The doors on the ways to the last hole: where they stand, and the way out of them.</summary>
+        public readonly List<(Vector2 At, Vector2 Out)> Gates = new List<(Vector2, Vector2)>();
+        /// <summary>The distance from here to the middle of the nearest canyon.</summary>
+        public float Lane(Vector2 p) { float d = 1e9f; foreach (var e in Edges) foreach (var q in e.Path) d = Mathf.Min(d, (q - p).sqrMagnitude); return Mathf.Sqrt(d); }
         public Vector3 Start; public Vector2 Abyss, Landmark; public readonly bool HasLandmark;
         /// <summary>Where the waves are, above the first biome. The other two have no sky.</summary>
         public float SurfaceY => Start.y + Fall;
@@ -106,6 +137,49 @@ namespace HadalLine
             Creature = new Species { Tall = rng.Next(2) == 1, Arms = rng.Next(2) == 1 ? 7 : 4, Eyes = rng.Next(3) > 0 };
             for (int k = 0; k < 2; k++) for (int i = 0; i < CodeLength; i++) Code[k] = Code[k] * 10 + rng.Next(1, 10);
             var to0 = FlowTo(1).Dist[0]; var to1 = FlowTo(2).Dist[0]; bool swap = Sites[0].Kind == SiteKind.BlackBox || to1 < to0 && Sites[1].Kind != SiteKind.BlackBox; Order[0] = swap ? 1 : 0; Order[1] = swap ? 0 : 1; Order[2] = 2; // nearest first, never the swim as the opener
+            if (biome == 0) Swarm(new System.Random(Seed + 31)); else if (biome == 1) Chimneys(new System.Random(Seed + 32)); else Pillars(new System.Random(Seed + 33));
+        }
+
+        /// <summary>Far enough from the start, the jobs and the hole to put something nasty there.</summary>
+        bool Free(Vector2 p, float room) { if ((new Vector2(Start.x, Start.z) - p).magnitude < room + 6) return false; foreach (var s in Sites) if ((new Vector2(s.Pos.x, s.Pos.z) - p).magnitude < room + (s.Kind == SiteKind.Drop ? 6 : 0)) return false; return true; }
+
+        void Swarm(System.Random r)
+        {
+            float R(float a, float b) => a + (b - a) * (float)r.NextDouble();
+            foreach (var e in Edges) for (int i = 1 + r.Next(3); i < e.Path.Count - 1; i += 3 + r.Next(3))
+            {
+                // a patch: a few big ones with a cloud of small ones round them
+                int n = 4 + r.Next(5); for (int k = 0; k < n && Jellies.Count < 110; k++)
+                {
+                    float size = k == 0 ? R(1.2f, 2.7f) : k == 1 ? R(.7f, 1.3f) : R(.28f, .75f); var p = e.Path[i] + new Vector2(R(-1, 1), R(-1, 1)) * (k == 0 ? 8 : 10); if (!Free(p, 20)) continue;
+                    Jellies.Add(new Jelly { Home = new Vector3(p.x, Height(p.x, p.y) + size * 2.6f + R(1.6f, 9), p.y), Size = size, Phase = R(0, 6.28f), Roam = R(1.2f, 3.6f), Kind = r.Next(4) });
+                }
+            }
+        }
+        void Chimneys(System.Random r)
+        {
+            float R(float a, float b) => a + (b - a) * (float)r.NextDouble();
+            foreach (var e in Edges) for (int i = 1 + r.Next(2); i < e.Path.Count - 1; i += 2 + r.Next(3))
+            {
+                var p = e.Path[i] + new Vector2(R(-1, 1), R(-1, 1)) * 6.5f; if (!Free(p, 20)) continue; bool near = false; foreach (var v in Vents) if ((new Vector2(v.Pos.x, v.Pos.z) - p).magnitude < 11) near = true; if (near) continue;
+                float size = R(.8f, 1.35f); Vents.Add(new Vent { Pos = new Vector3(p.x, Height(p.x, p.y) + size * 3f, p.y), Size = size, Period = R(9, 15), Phase = R(0, 15) }); var top = Vents[Vents.Count - 1].Pos; Posts.Add(new Post { Pos = top, R = size * .8f });
+            }
+        }
+        void Doors()
+        {
+            foreach (var e in Edges)
+            {
+                if (e.A != 3 && e.B != 3) continue; bool fromA = e.A == 3; float left = 31; int k = fromA ? 0 : e.Path.Count - 1, d = fromA ? 1 : -1; while (k + d >= 0 && k + d < e.Path.Count && left > 0) { left -= (e.Path[k + d] - e.Path[k]).magnitude; k += d; }
+                var p = e.Path[k]; var dir = (p - e.Path[k - d]).normalized; Gates.Add((p, dir)); foreach (int s in new[] { -1, 1 }) { var q = p + new Vector2(dir.y, -dir.x) * (s * 6.9f) + dir * .8f; Posts.Add(new Post { Pos = new Vector3(q.x, Height(p.x, p.y) + 12, q.y), R = 1.5f, Gate = true }); }
+            }
+        }
+        void Pillars(System.Random r)
+        {
+            Doors();
+            foreach (var e in Edges) for (int i = 0; i < e.Path.Count; i += 3)
+            {
+                var along = (e.Path[Mathf.Min(i + 1, e.Path.Count - 1)] - e.Path[Mathf.Max(i - 1, 0)]).normalized; for (int s = -1; s <= 1; s += 2) { var p = e.Path[i] + new Vector2(-along.y, along.x) * (s * Mathf.Max(6.5f, e.Width - .5f)); bool whole = r.NextDouble() > .22; float h = whole ? 15 + 7 * (float)r.NextDouble() : 3 + 4 * (float)r.NextDouble(); if (Free(p, 12) && Lane(p) > 5.8f && !Gates.Exists(g => (g.At - p).magnitude < 12)) Posts.Add(new Post { Pos = new Vector3(p.x, Height(p.x, p.y) - 1 + h, p.y), R = .8f + .3f * (float)r.NextDouble(), Whole = whole }); }
+            }
         }
 
         /// <summary>The site you are being sent to now, or -1 when there is nothing left.</summary>

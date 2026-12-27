@@ -11,8 +11,8 @@ namespace HadalLine
         public PilotSeat(Game g, Transform ball) : base(g, "Pilot seat", ball, 0)
         {
             Eye = new Vector3(0, .15f, .20f); LookPitch = homePitch = 13; Desk(); Vitals(); Screen_("NAV", nav, -.20f, .035f, .34f, .255f, () => $"HEADING {G.S.Heading:000}   DEPTH {G.S.Depth:0}"); Screen_("NOTES", note, .20f, .035f, .34f, .255f, () => "[T] TYPE   [V] TALK");
-            Switch("HEADLAMP", -.30f, () => G.S.Lamp, () => G.S.IsBlown(Fuse.Lamp) ? "LAMP FUSE IS BLOWN" : G.S.Lamp ? "HEADLAMP ON  [F]" : "HEADLAMP OFF  [F]", () => G.Send(Cmd.Lamp)); lampLamp = Bulb(D(-.21f, -.17f, .01f), .012f);
-            (shockCap, shockLamp) = BigButton("SHOCK", 0, () => G.S.IsBlown(Fuse.Shock) ? "SHOCK FUSE IS BLOWN" : G.S.ShockCd > 0 ? "CHARGING..." : "SHOCK THE HULL  [SPACE]", () => G.Send(Cmd.Shock));
+            Switch("HEADLAMP", -.30f, () => G.S.Lamp, () => !G.S.HasFuse(Fuse.Lamp) ? "THE LAMP FUSE IS NOT IN" : G.S.Lamp ? "HEADLAMP ON  [F]" : "HEADLAMP OFF  [F]", () => G.Send(Cmd.Lamp)); lampLamp = Bulb(D(-.21f, -.17f, .01f), .012f);
+            (shockCap, shockLamp) = BigButton("SHOCK", 0, () => !G.S.HasFuse(Fuse.Shock) ? "THE SHOCK FUSE IS NOT IN" : G.S.ShockCd > 0 ? "CHARGING..." : "SHOCK THE HULL  [SPACE]", () => G.Send(Cmd.Shock));
             Switch("COOLANT", .30f, () => Mine.Use && Here(SiteKind.Core), () => $"COOL THE DRILL  [HOLD E]  {G.S.Coolant * 100:0}%", null, UseId); Shared();
         }
 
@@ -23,12 +23,12 @@ namespace HadalLine
 
         protected override void Moving(float dt)
         {
-            var s = G.S; bool ready = s.ShockCd <= 0 && !s.IsBlown(Fuse.Shock) && s.Power >= 5; Press(shockCap, shockLamp, s.ShockCd > 2.7f, ready, new Color(1, .10f, .05f), s.Is(Foe.Shark, Mode.Press) ? 1 + Mathf.Sin(Time.time * 12) * .7f : .6f, dt); Glow(lampLamp, s.LampLit, new Color(.2f, 1, .3f));
+            var s = G.S; bool ready = s.ShockCd <= 0 && s.ShockLive && s.Power >= 5; Press(shockCap, shockLamp, s.ShockCd > 2.7f, ready, new Color(1, .10f, .05f), s.Is(Foe.Shark, Mode.Press) ? 1 + Mathf.Sin(Time.time * 12) * .7f : .6f, dt); Glow(lampLamp, s.LampLit, new Color(.2f, 1, .3f));
         }
 
         protected override void DrawScreens()
         {
-            var s = G.S; var w = G.World; if (s.Power <= 0) { nav.Clear(Off); note.Clear(Off); nav.Apply(); note.Apply(); return; } bool lie = Sim.Lured(s); nav.Clear(lie && Random.value < .3f ? new Color32(26, 8, 30, 255) : new Color32(4, 14, 9, 255)); int job = w.Current(s);
+            var s = G.S; var w = G.World; if (!s.Current) { nav.Clear(Off); note.Clear(Off); nav.Apply(); note.Apply(); return; } bool lie = Sim.Lured(s); nav.Clear(lie && Random.value < .3f ? new Color32(26, 8, 30, 255) : new Color32(4, 14, 9, 255)); int job = w.Current(s);
             if (s.Phase == Phase.Lobby) { nav.TextC(48, 8, G.RoomCode != null ? "ROOM CODE" : "ABOVE WATER", Dim); if (G.RoomCode != null) nav.TextC(48, 26, G.RoomCode, Amber, G.RoomCode.Length > 7 ? 1 : 2); else nav.TextC(48, 28, G.Solo ? "SOLO" : "...", Amber); nav.TextC(48, 54, s.Partner || G.Solo ? "CREW COMPLETE" : "ONE SEAT EMPTY", Crt); }
             else if (Here(SiteKind.Relay)) CodeScreen(nav, w.Code[1]);
             else if (job >= 0 && s.Phase == Phase.Dive)
@@ -38,7 +38,7 @@ namespace HadalLine
             }
             else { nav.TextC(48, 10, "GOING DEEPER", Amber); nav.TextC(48, 26, s.Depth.ToString("0"), Crt, 3); nav.TextC(48, 54, "METRES", Dim); }
             nav.Apply(); note.Clear(new Color32(10, 9, 5, 255)); var brown = new Color32(120, 82, 30, 255); int y = 3; foreach (var l in Split(Coach.Title(s, w), 20)) { note.Text(3, y, l, Amber); y += 9; } note.Fill(0, y + 1, 126, 1, brown); y += 5; foreach (var l in Split(Coach.Step(s, w, Role.Pilot, G.Solo), 20)) { note.Text(3, y, l, Crt); y += 9; }
-            note.Fill(0, 76, 126, 1, brown); if (Mate.Out) note.Text(3, 81, "PARTNER AIR " + Mate.Air.ToString("0"), Mate.Air < 30 ? Bad : Ink); else note.Text(3, 81, $"DEPTH {s.Depth:0} M", Dim); note.Apply();
+            note.Fill(0, 76, 126, 1, brown); if (Mate.Out) note.Text(3, 81, "PARTNER AIR " + Mate.Air.ToString("0"), Mate.Air < 30 ? Bad : Ink); else note.Text(3, 81, s.Biome == 1 && s.Phase == Phase.Dive ? $"WATER {G.HeatOutside:0} C" : $"DEPTH {s.Depth:0} M", s.Biome == 1 ? Amber : Dim); if (G.Lie != null) { note.Clear(new Color32(10, 9, 5, 255)); int ly = 26; foreach (var l in Split(G.Lie, 10)) { note.TextC(63, ly, l, Bad, 2); ly += 18; } } note.Apply();
         }
 
         public override void DrawHud(PixelScreen h)

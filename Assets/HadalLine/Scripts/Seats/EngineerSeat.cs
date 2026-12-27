@@ -27,7 +27,7 @@ namespace HadalLine
         static readonly Color32 Rock = new Color32(16, 52, 32, 255), Violet = new Color32(220, 120, 255, 255);
         protected override void DrawScreens()
         {
-            var s = G.S; if (s.Power <= 0) { sonar.Clear(Off); hull.Clear(Off); sonar.Apply(); hull.Apply(); return; } Sonar(s); Hull(s); sonar.Apply(); hull.Apply();
+            var s = G.S; if (!s.Current) { sonar.Clear(Off); hull.Clear(Off); sonar.Apply(); hull.Apply(); return; } Sonar(s); Hull(s); sonar.Apply(); hull.Apply();
         }
 
         void Sonar(SimState s)
@@ -35,6 +35,7 @@ namespace HadalLine
             var p = sonar; p.Clear(new Color32(3, 12, 8, 255)); var w = G.World;
             if (s.Phase == Phase.Lobby) { p.TextC(64, 14, G.RoomCode != null ? "ROOM CODE" : "ABOVE WATER", Dim); if (G.RoomCode != null) p.TextC(64, 32, G.RoomCode, Amber, 2); else p.TextC(64, 34, G.Solo ? "SOLO" : "...", Amber); p.TextC(64, 62, s.Partner || G.Solo ? "CREW COMPLETE" : "ONE SEAT EMPTY", Crt); p.TextC(64, 76, "SONAR STARTS BELOW", Dim); return; }
             if (Here(SiteKind.Relay)) { PilotSeat.CodeScreen(p, w.Code[0]); return; }
+            if (!s.SonarLive && s.Phase != Phase.Descent) { p.TextC(64, 22, "SONAR IS OFF", Bad); p.TextC(64, 40, "ITS FUSE IS NOT IN", Dim); p.TextC(64, 58, "FUSE BOX:", Dim); p.TextC(64, 68, "ON YOUR RIGHT >>", Mathf.Repeat(Time.time, 1) < .6f ? Amber : Dim); return; }
             const float cx = 48, cy = 48, k = 45f / SonarRange; float yaw = s.Yaw * Mathf.Deg2Rad, sn = Mathf.Sin(yaw), cs = Mathf.Cos(yaw); Vector2 Rel(Vector3 at) { float x = at.x - s.Pos.x, z = at.z - s.Pos.z; return new Vector2(x * cs - z * sn, x * sn + z * cs); }
             if (s.Phase == Phase.Dive) for (int y = 0; y < 96; y += 3) for (int x = 0; x < 96; x += 3) { float rx = (x + 1 - cx) / k, rz = (cy - y - 1) / k; if (rx * rx + rz * rz > SonarRange * SonarRange) continue; float h = w.Height(s.Pos.x + rx * cs + rz * sn, s.Pos.z - rx * sn + rz * cs); if (h > s.Pos.y + 5) p.Fill(x, y, 3, 3, h > s.Pos.y + 20 ? Rock : new Color32(10, 34, 22, 255)); }
             p.Circle(cx, cy, 45, Dim); p.Circle(cx, cy, Sim.ShockRange * k, new Color32(150, 60, 40, 255), 2); float sweep = Time.time * 2.1f; p.Line(cx, cy, cx + Mathf.Sin(sweep) * 44, cy - Mathf.Cos(sweep) * 44, new Color32(40, 120, 70, 255)); p.Fill(47, 45, 3, 7, Crt); p.Fill(46, 48, 5, 3, Crt); int ty = 4; p.Text(99, ty, "SONAR", Dim); ty += 13;
@@ -45,6 +46,7 @@ namespace HadalLine
                 case Foe.Shark: Blip(s.FoePos, "SHARK", Bad, 3, true); break; case Foe.Suit: Blip(s.FoePos, s.Mode == Mode.Press ? "HATCH" : "???", Amber, 2, s.Mode == Mode.Stalk); break; case Foe.Lamprey: Blip(s.FoePos, s.Mode == Mode.Press ? "GLASS" : "SWARM", Amber, 2, false); break; case Foe.Squid: Blip(s.FoePos, "SQUID", Violet, 4, true); break;
                 case Foe.Listener: Blip(s.FoePos, "BLIND", Violet, 3, true); break; case Foe.Crab: Blip(s.FoePos, "ROOF", Amber, 3, false); break; case Foe.Angler: Blip(s.FoePos, "LURE", Bad, 3, true); break; case Foe.Hands: Blip(s.FoePos, "BELOW", Bad, 2, false); break;
             }
+            foreach (var v in w.Vents) if (v.Blowing(s.Time) || v.Rumble(s.Time) > 0) { var r = Rel(v.Pos); if (r.magnitude < SonarRange) p.Circle(cx + r.x * k, cy - r.y * k, 2, Amber); } if (s.Biome == 0) foreach (var j in w.Jellies) { if (j.Size < .7f) continue; var r = Rel(j.At(s.Time)); if (r.magnitude < SonarRange) p.Disc(cx + r.x * k, cy - r.y * k, j.Size > 1.5f ? 1 : 0, new Color32(90, 170, 190, 255)); }
             if (G.GhostBlip > 0) Blip(s.Pos + Quaternion.Euler(0, G.GhostYaw, 0) * Vector3.forward * (18 + G.GhostBlip * 9), "SHARK", Bad, 3, true); // not there, but only a clear head knows that
             if (ty == 17) p.Text(99, 17, "CLEAR", Dim); if (s.FlareLit) { var r = Rel(s.FlarePos); p.Disc(cx + r.x * k, cy - r.y * k, 1, Amber); }
         }
@@ -52,7 +54,7 @@ namespace HadalLine
         void Hull(SimState s)
         {
             var p = hull; p.Clear(new Color32(3, 12, 8, 255)); p.TextC(36, 3, "HULL", Dim); const float cx = 36, cy = 34; p.Circle(cx, cy, 21, s.LeakTotal > 0 ? Amber : Crt); p.Fill(30, 11, 13, 3, Crt); p.Fill(33, 55, 7, 2, Crt); int wy = (int)(40 * s.Water / 100); for (int y = 0; y < wy; y++) { float half = Mathf.Sqrt(Mathf.Max(0, 20 * 20 - (20 - y) * (20 - y))); for (int x = (int)-half; x <= half; x++) if (((x + y) & 1) == 0) p.Px((int)cx + x, (int)cy + 20 - y, new Color32(50, 120, 160, 255)); }
-            for (int i = 0; i < SimState.LeakCount; i++) if (s.Leaks[i] > 0) { var d = SimState.LeakDir[i]; if (Mathf.Repeat(Time.time, .5f) < .35f) p.Disc(cx + d.x * 20, cy - d.z * 20, 3, Bad); } p.TextC(36, 60, s.LeakTotal > 0 ? s.LeakTotal + " LEAK" + (s.LeakTotal > 1 ? "S" : "") : "TIGHT", s.LeakTotal > 0 ? Bad : Crt);
+            for (int i = 0; i < SimState.LeakCount; i++) if (s.Leaks[i] > 0) { var d = SimState.LeakDir[i]; if (Mathf.Repeat(Time.time, .5f) < .35f) p.Disc(cx + d.x * 20, cy - d.z * 20, 3, Bad); } for (int i = 0; i < SimState.LeakCount; i++) if (s.Scars[i] > 0 && s.Leaks[i] <= 0) { var d = SimState.LeakDir[i]; p.Box((int)(cx + d.x * 20) - 1, (int)(cy - d.z * 20) - 1, 3, 3, Amber); } p.TextC(36, 60, s.LeakTotal > 0 ? s.LeakTotal + " LEAK" + (s.LeakTotal > 1 ? "S" : "") : s.MaxHull > 82 ? "TIGHT" : "WORN " + s.MaxHull.ToString("0") + "%", s.LeakTotal > 0 ? Bad : s.MaxHull > 82 ? Crt : Amber);
             // it counts the people, too
             int crew = (s.Partner ? 2 : 1) - (s.C[0].Out ? 1 : 0) - (s.C[1].Out ? 1 : 0) + (s.Foe == Foe.Passenger && s.Mode != Mode.Leave ? 1 : 0); p.TextC(36, 70, "PEOPLE " + crew, crew > 2 ? Mathf.Repeat(Time.time, .5f) < .3f ? Bad : Amber : Dim); void B(int y, string n, float v, Color32 c) { p.Text(2, y, n, Dim); p.Box(35, y, 36, 6, Dim); p.Fill(36, y + 1, (int)(34 * Mathf.Clamp01(v)), 4, c); }
             if (Here(SiteKind.Core)) { B(80, "DRILL", s.Job, Crt); B(88, "HEAT", s.Heat, s.Heat > .75f ? Bad : Amber); } else if (Here(SiteKind.Specimen)) { p.TextC(36, 79, s.InFrame ? "IN FRAME" : "NOT IN", s.InFrame ? Crt : Bad); B(88, "PHOTO", s.Job, Crt); } else { B(80, "SPEED", s.Wind, Crt); B(88, "HEAT", s.WindHeat, s.WindHeat > .75f ? Bad : Amber); }

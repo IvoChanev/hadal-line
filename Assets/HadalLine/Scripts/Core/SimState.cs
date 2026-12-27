@@ -11,7 +11,8 @@ namespace HadalLine
     public enum Mode : byte { Stalk, Turn, Press, Grip, Leave }
     public enum SiteKind : byte { Specimen, Core, Relay, BlackBox, Drop }
     public enum EndReason : byte { None, Bottom, Imploded, Flooded, Suffocated, CrewLost }
-    public enum Fuse : byte { Lamp, Drive, Shock }
+    /// <summary>The box between the two seats. It carries two at a time, a third one overloads it.</summary>
+    public enum Fuse : byte { Lamp, Drive, Shock, Sonar }
 
     public enum Cmd : byte { Lamp, Cabin, Torch, Shock, Flare, Fuse, Key, Punch, Slap, Ready, Swap, Level, Chat }
 
@@ -19,7 +20,7 @@ namespace HadalLine
     {
         Click, Collide, LeakBurst, LeakSealed, Groan, FuseBlown, Shock, Flare, Photo, TaskDone, Wrong, DrillJam, HatchOpen, HatchShut,
         CrewHurt, CrewDown, Caught, Freed, Snagged, SnagCut, FoeSeen, FoePress, FoeHurt, FoeLeave, FoeGrip, FoeStep, Punch, Scare,
-        Slap, Panic, Calmed, Drop, PhaseChange, Chat, Mimic, Ready, Ended
+        Slap, Panic, Calmed, Drop, PhaseChange, Chat, Mimic, Ready, Overload, Trip, Zap, VentHit, Settle, Ended
     }
 
     public struct GameEvent
@@ -43,16 +44,16 @@ namespace HadalLine
     /// </summary>
     public struct SeatInput
     {
-        public float X, Y, Z, LookYaw, LookPitch; public bool Use, Pump, Hatch, Weld, Reel, Steam, Noise;
+        public float X, Y, Z, LookYaw, LookPitch; public bool Use, Pump, Hatch, Weld, Reel, Music, Noise;
         public void Write(BinaryWriter w)
         {
             w.Write(X); w.Write(Y); w.Write(Z); w.Write(LookYaw); w.Write(LookPitch);
-            w.Write((byte)((Use ? 1 : 0) | (Pump ? 2 : 0) | (Hatch ? 4 : 0) | (Weld ? 8 : 0) | (Reel ? 16 : 0) | (Steam ? 32 : 0) | (Noise ? 64 : 0)));
+            w.Write((byte)((Use ? 1 : 0) | (Pump ? 2 : 0) | (Hatch ? 4 : 0) | (Weld ? 8 : 0) | (Reel ? 16 : 0) | (Music ? 32 : 0) | (Noise ? 64 : 0)));
         }
         public static SeatInput Read(BinaryReader r)
         {
             var i = new SeatInput { X = Clean(r.ReadSingle()), Y = Clean(r.ReadSingle()), Z = Clean(r.ReadSingle()), LookYaw = Angle(r.ReadSingle()), LookPitch = Angle(r.ReadSingle()) };
-            int b = r.ReadByte(); i.Use = (b & 1) != 0; i.Pump = (b & 2) != 0; i.Hatch = (b & 4) != 0; i.Weld = (b & 8) != 0; i.Reel = (b & 16) != 0; i.Steam = (b & 32) != 0; i.Noise = (b & 64) != 0; return i;
+            int b = r.ReadByte(); i.Use = (b & 1) != 0; i.Pump = (b & 2) != 0; i.Hatch = (b & 4) != 0; i.Weld = (b & 8) != 0; i.Reel = (b & 16) != 0; i.Music = (b & 32) != 0; i.Noise = (b & 64) != 0; return i;
         }
         public Quaternion Look => Quaternion.Euler(LookPitch, LookYaw, 0);
         public bool Still => Mathf.Abs(X) < .1f && Mathf.Abs(Y) < .1f && Mathf.Abs(Z) < .1f;
@@ -94,11 +95,11 @@ namespace HadalLine
     /// <summary>Everything both players' machines need to know. The host owns it, the guest receives copies.</summary>
     public sealed class SimState
     {
-        public const int LeakCount = 6, SiteCount = 3, Biomes = 3, JobsPerBiome = 2;
+        public const int LeakCount = 6, SiteCount = 3, Biomes = 3, JobsPerBiome = 2, FuseCount = 4, SafeLoad = 2;
         /// <summary>Where the hull can crack, seen from the middle of the ball. The same spots leak inside and get welded outside.</summary>
         public static readonly Vector3[] LeakDir =
         {
-            new Vector3(-.62f, .42f, .60f).normalized, new Vector3(.70f, .45f, .50f).normalized, new Vector3(-.96f, .10f, -.20f).normalized,
+            new Vector3(-.62f, .42f, .60f).normalized, new Vector3(.70f, .45f, .50f).normalized, new Vector3(-.76f, .60f, -.26f).normalized,
             new Vector3(.93f, .05f, -.32f).normalized, new Vector3(.52f, -.12f, -.82f).normalized, new Vector3(-.25f, .95f, .22f).normalized
         };
         public static readonly Vector3 HatchDir = new Vector3(0, .848f, -.53f).normalized, UnderDir = new Vector3(.25f, -.72f, .65f).normalized;
@@ -107,9 +108,16 @@ namespace HadalLine
         // the ball
         public Vector3 Pos, Vel; public float Yaw, Pitch, Roll, YawVel, Depth, Speed;
         public float Hull = 100, Air = 100, Water, Power = 100, ShockCd, FlareCd, Wind, WindHeat;
+        /// <summary>The best the hull can still be. Every hit and every crack takes some of it away, and nothing down here gives it back.</summary>
+        public float MaxHull = 100;
         public bool Lamp = true, Cabin = true;
-        public byte Blown; // bit per Fuse
+        /// <summary>Which fuses are pushed in, a bit for each. Overload counts the seconds with too many of them.</summary>
+        public byte Fuses = 3; public float Overload;
+        /// <summary>Seconds without any electricity after a jellyfish, and seconds of tune left in the music box.</summary>
+        public float Stun, Tune;
         public float[] Leaks = new float[LeakCount]; public float Snag;
+        /// <summary>How often each spot has been welded. Old seams split first.</summary>
+        public byte[] Scars = new byte[LeakCount];
         public Vector3 FlarePos; public float FlareLife;
         // jobs
         public byte Done; public bool AtSite, InFrame; public float Job, Heat, Jam, Coolant = 1, Plunge;
@@ -122,12 +130,17 @@ namespace HadalLine
         public bool IsDone(int site) => (Done & (1 << site)) != 0;
         public int DoneCount { get { int n = 0; for (int i = 0; i < SiteCount; i++) if (IsDone(i)) n++; return n; } }
         public int JobsLeft => Mathf.Max(0, JobsPerBiome - DoneCount);
-        public bool IsBlown(Fuse f) => (Blown & (1 << (int)f)) != 0;
-        public bool LampLit => Lamp && Power > 0 && !IsBlown(Fuse.Lamp);
-        public bool CabinLit => Cabin && Power > 0;
+        public bool HasFuse(Fuse f) => (Fuses & (1 << (int)f)) != 0;
+        public int Load { get { int n = 0; for (int i = 0; i < FuseCount; i++) if (HasFuse((Fuse)i)) n++; return n; } }
+        /// <summary>There is electricity at all.</summary>
+        public bool Current => Power > 0 && Stun <= 0;
+        bool Live(Fuse f) => Current && HasFuse(f);
+        public bool LampLit => Lamp && Live(Fuse.Lamp);
+        public bool CabinLit => Cabin && Current;
+        public bool SonarLive => Live(Fuse.Sonar); public bool ShockLive => Live(Fuse.Shock);
         public bool FlareLit => FlareLife > 0;
         public bool AnyLight => LampLit || CabinLit || C[0].TorchLit || C[1].TorchLit || FlareLit;
-        public bool DriveLive => Power > 0 && !IsBlown(Fuse.Drive);
+        public bool DriveLive => Live(Fuse.Drive);
         public bool AnyOut => C[0].Out || C[1].Out;
         public bool BothOut => C[0].Out && C[1].Out;
         public Crew Of(Role r) => C[(int)r];
@@ -153,7 +166,7 @@ namespace HadalLine
             x.Y(ref Biome); x.Y(ref Ready); x.B(ref Partner); x.F(ref Time); x.F(ref PhaseTime);
             x.V(ref Pos); x.V(ref Vel); x.F(ref Yaw); x.F(ref Pitch); x.F(ref Roll); x.F(ref YawVel); x.F(ref Depth); x.F(ref Speed);
             x.F(ref Hull); x.F(ref Air); x.F(ref Water); x.F(ref Power); x.F(ref ShockCd); x.F(ref FlareCd); x.F(ref Wind); x.F(ref WindHeat);
-            x.B(ref Lamp); x.B(ref Cabin); x.Y(ref Blown); for (int i = 0; i < LeakCount; i++) x.F(ref Leaks[i]); x.F(ref Snag); x.V(ref FlarePos); x.F(ref FlareLife);
+            x.B(ref Lamp); x.B(ref Cabin); x.Y(ref Fuses); x.F(ref Overload); x.F(ref Stun); x.F(ref Tune); x.F(ref MaxHull); for (int i = 0; i < LeakCount; i++) { x.F(ref Leaks[i]); x.Y(ref Scars[i]); } x.F(ref Snag); x.V(ref FlarePos); x.F(ref FlareLife);
             x.Y(ref Done); x.B(ref AtSite); x.B(ref InFrame); x.F(ref Job); x.F(ref Heat); x.F(ref Jam); x.F(ref Coolant); x.F(ref Plunge); x.I(ref PhotoId); x.I(ref PhotoOmen);
             C[0].Sync(x); C[1].Sync(x);
             x.V(ref FoePos); x.V(ref FoeDir); x.F(ref Danger); x.F(ref Ward); x.I(ref FoeN); x.B(ref FoeLit);
