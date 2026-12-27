@@ -11,7 +11,7 @@ namespace HadalLine
     /// <summary>
     /// Command-line test driver, inert unless started with -hadal-auto.
     ///   -hadal-auto shots        stage a set of moments and save pictures
-    ///   -hadal-auto window       show the menu in a real window for three seconds and capture it
+    ///   -hadal-auto window       check fullscreen and window in a real window for a few seconds, with pictures
     ///   -hadal-auto input        drive menus and both seats through virtual keyboard and mouse
     ///   -hadal-auto host|join    play a real networked dive with bots (two processes)
     ///   -hadal-room FILE         with host|join: use a real relay room, passing the code through FILE
@@ -36,7 +36,7 @@ namespace HadalLine
 
         public void Tick()
         {
-            float now = Time.realtimeSinceStartup - t0; if (mode == "window") { if (now > 2 && saved == 0) { saved = 1; ScreenCapture.CaptureScreenshot(Path.Combine(dir, "window.png")); } if (now > 3.5f) Application.Quit(); return; } if (now > limit) { Finish("time limit"); return; }
+            float now = Time.realtimeSinceStartup - t0; if (mode == "window") { WindowTest(now); return; } if (now > limit) { Finish("time limit"); return; }
             if (mode == "shots") { Shots(); return; } if (mode == "input") { InputTick(); return; }
             if (roomFile != null && !asked) // the code travels between the two test processes in a file, as it would in a chat message
             {
@@ -50,6 +50,13 @@ namespace HadalLine
         }
         public bool WantsPicture => mode == "shots" || mode == "input" || !started || Time.time > nextLog - 1f || g.S.Phase == Phase.Ended;
         float ended, nextWhine, codeSeen = -1;
+        void WindowTest(float now)
+        {
+            if (now < 1.8f + saved * 1.8f) return; string[] want = { "starts full", "F11 to window", "F11 to full", "Alt+Enter to window", "Alt+Enter to full" }; if (saved == want.Length) { Application.Quit(); return; }
+            var d = Screen.mainWindowDisplayInfo; bool full = saved % 2 == 0, ok = Screen.fullScreen == full && GameWindow.Full == full && (Screen.width == d.width && Screen.height == d.height) == full; Debug.Log($"HADAL WINDOW {want[saved]}: {(ok ? "ok" : "WRONG")} {Screen.width}x{Screen.height} {Screen.fullScreenMode} on {d.width}x{d.height}");
+            ScreenCapture.CaptureScreenshot(Path.Combine(dir, $"window_{saved}.png")); if (++saved < want.Length) flip = 3; // let the picture finish first
+        }
+        int flip; public void AfterPicture() { if (flip == 0 || --flip > 0) return; if (saved < 3) GameWindow.Toggle(); else Screen.fullScreen = !Screen.fullScreen; } // the second is what Alt+Enter does
         void Finish(string why) { Debug.Log($"HADAL FINISH {mode}: {why}, pictures {saved}, errors {errors}"); Time.timeScale = 1; Application.Quit(errors > 0 ? 3 : 0); }
 
         // ------------------------------------------------------------------ real controls, virtual hardware
@@ -66,7 +73,7 @@ namespace HadalLine
         IEnumerator InputScript()
         {
             IEnumerable Do(IEnumerator e) { while (e.MoveNext()) yield return e.Current; } int cx = g.Rig.W / 2; var mid = Hud(cx, 130); yield return .5f; Save("menu_main");
-            foreach (var x in Do(ClickHud(cx, 147))) yield return x; Check("how to play opens", g.ScreenName == "HowTo"); yield return .1f; Save("menu_howto"); foreach (var x in Do(ClickHud(cx - 60, 249))) yield return x; yield return .1f; Save("menu_monsters"); foreach (var x in Do(ClickHud(cx + 60, 249))) yield return x; Check("back to menu", g.ScreenName == "Menu"); foreach (var x in Do(ClickHud(cx, 163))) yield return x; Check("settings opens", g.ScreenName == "Settings"); yield return .1f; Save("menu_settings");
+            foreach (var x in Do(ClickHud(cx, 147))) yield return x; Check("how to play opens", g.ScreenName == "HowTo"); yield return .1f; Save("menu_howto"); foreach (var x in Do(ClickHud(cx - 60, 249))) yield return x; yield return .1f; Save("menu_monsters"); foreach (var x in Do(ClickHud(cx + 60, 249))) yield return x; Check("back to menu", g.ScreenName == "Menu"); foreach (var x in Do(ClickHud(cx, 163))) yield return x; Check("settings opens", g.ScreenName == "Settings"); yield return .1f; Save("menu_settings"); Check("starts fullscreen", GameWindow.Full); foreach (var x in Do(ClickHud(cx, 159))) yield return x; Check("settings button leaves fullscreen", !GameWindow.Full); foreach (var x in Do(Tap(Key.F11))) yield return x; Check("F11 goes back to fullscreen", GameWindow.Full);
             g.TestMenu(); yield return .1f; foreach (var x in Do(ClickHud(cx, 109))) yield return x; Check("join with a code opens", g.ScreenName == "Room"); foreach (char ch in "ab-1") InputSystem.QueueTextEvent(kb, ch); yield return .1f; foreach (var x in Do(Tap(Key.Enter))) yield return x; Check("short code refused", g.LinkError.Contains("AT LEAST")); foreach (var x in Do(Tap(Key.Backspace))) yield return x; foreach (char ch in "zzzzzzzz") InputSystem.QueueTextEvent(kb, ch); yield return .1f; foreach (var x in Do(ClickHud(cx + 45, 141))) yield return x; for (int i = 0; i < 60 && !g.LinkError.Contains("NO ROOM"); i++) yield return .25f; Check("unknown code explained, got: " + g.LinkError, g.LinkError.Contains("NO ROOM")); foreach (var x in Do(ClickHud(cx, 209))) yield return x; Check("room back", g.ScreenName == "Menu");
             g.HostLobby(Role.Pilot); yield return .2f; Check("lobby opens", g.ScreenName == "Lobby"); Save("menu_lobby"); foreach (var x in Do(ClickHud(cx, 223))) yield return x; Check("cannot dive without a partner", g.ScreenName == "Lobby"); foreach (var x in Do(ClickHud(cx, 243))) yield return x; Check("leave lobby", g.ScreenName == "Menu"); foreach (var x in Do(ClickHud(cx, 127))) yield return x; Check("solo starts", g.InPlay); yield return .8f; Save("training_pilot");
 
@@ -75,7 +82,7 @@ namespace HadalLine
             s.PhaseTime = Sim.DescentTime - .3f; yield return .8f; Check("reaches the bottom", s.Phase == Phase.Dive); foreach (var x in Do(Tap(Key.F))) yield return x; Check("solo F puts every light out", !s.AnyLight); foreach (var x in Do(Tap(Key.F))) yield return x; Check("and on again", s.LampLit && s.CabinLit); float yaw = s.Yaw; Keys(Key.D); yield return 1f; Check("D turns right", Mathf.DeltaAngle(yaw, s.Yaw) > 5); Keys(Key.W); yield return 1.5f; Check("W drives forward", s.Speed > .8f); Keys(Key.LeftShift); float y0 = s.Pos.y; yield return 1.2f; Check("shift rises", s.Pos.y > y0); Keys();
             s.ShockCd = 0; float pw = s.Power; foreach (var x in Do(Tap(Key.Space))) yield return x; Check("space shocks and costs power", s.ShockCd > 2 && s.Power < pw - 10); float ly = g.Pilot.LookYaw; Mouse_(mid, new Vector2(100, 0)); yield return .06f; Mouse_(mid, default); yield return .06f; Check("mouse looks", g.Pilot.LookYaw > ly + 2);
             foreach (var k in g.Pilot.Knobs) { Aim(g.Pilot, k); yield return .05f; Check("pilot can point at: " + k.Hint() + " (got " + g.Pilot.Hover?.Hint() + ")", g.Pilot.Hover == k); } s.ShockCd = 0; var red = g.Pilot.Knobs.Find(k => k.Hint().StartsWith("SHOCK")); Aim(g.Pilot, red); yield return .06f; Mouse_(mid, default, true); yield return .06f; Mouse_(mid, default); yield return .06f; Check("the red button shocks", s.ShockCd > 2);
-            foreach (var x in Do(Tap(Key.T))) yield return x; Check("T opens typing", g.Typing); bool lamp = s.Lamp; foreach (char c in "help f") InputSystem.QueueTextEvent(kb, c); foreach (var x in Do(Tap(Key.F))) yield return x; Check("typing does not work switches", s.Lamp == lamp); foreach (var x in Do(Tap(Key.Enter))) yield return x; Check("message sent", !g.Typing && g.Chat.Count > 0 && g.Chat[g.Chat.Count - 1].Show == "YOU: HELP F"); foreach (var x in Do(Tap(Key.F1))) yield return x; yield return .1f; Save("card_pilot"); foreach (var x in Do(Tap(Key.F1))) yield return x; foreach (var x in Do(Tap(Key.Escape))) yield return x; Check("escape pauses", g.Paused); yield return .1f; Save("pause"); foreach (var x in Do(Tap(Key.Escape))) yield return x; Check("escape resumes", !g.Paused);
+            Keys(Key.LeftAlt); yield return .06f; Keys(Key.LeftAlt, Key.Enter); yield return .06f; Keys(); yield return .06f; Check("alt+enter does not open typing", !g.Typing); foreach (var x in Do(Tap(Key.T))) yield return x; Check("T opens typing", g.Typing); bool lamp = s.Lamp; foreach (char c in "help f") InputSystem.QueueTextEvent(kb, c); foreach (var x in Do(Tap(Key.F))) yield return x; Check("typing does not work switches", s.Lamp == lamp); foreach (var x in Do(Tap(Key.Enter))) yield return x; Check("message sent", !g.Typing && g.Chat.Count > 0 && g.Chat[g.Chat.Count - 1].Show == "YOU: HELP F"); foreach (var x in Do(Tap(Key.F1))) yield return x; yield return .1f; Save("card_pilot"); foreach (var x in Do(Tap(Key.F1))) yield return x; foreach (var x in Do(Tap(Key.Escape))) yield return x; Check("escape pauses", g.Paused); yield return .1f; Save("pause"); foreach (var x in Do(Tap(Key.Escape))) yield return x; Check("escape resumes", !g.Paused);
 
             // rear seat
             void Park(SiteKind k, float d) { var w = g.World; foreach (int i in w.Order) if (w.Sites[i].Kind != k) s.Done |= (byte)(1 << i); s.Done &= (byte)~(1 << w.IndexOf(k)); var p = w.SiteOf(k).Pos; s.Pos = p + new Vector3(d, 5, 0); s.Vel = Vector3.zero; s.Yaw = 270; s.YawVel = 0; s.PhaseTime = 1; g.SnapView(); }

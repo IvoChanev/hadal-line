@@ -32,11 +32,11 @@ namespace HadalLine
             var d = c.GetUniversalAdditionalCameraData(); d.renderPostProcessing = false; d.renderShadows = false; d.antialiasing = AntialiasingMode.None; d.requiresColorOption = CameraOverrideOption.Off; d.requiresDepthOption = CameraOverrideOption.Off; return c;
         }
         public RenderTexture OutputOverride { set { outCam.targetTexture = value; aspectOverride = value != null ? value.width / (float)value.height : 0; } }
-        float aspectOverride;
+        float aspectOverride, spanX = 1, spanY = 1;
 
         public void Resize()
         {
-            float asp = aspectOverride > 0 ? aspectOverride : Mathf.Max(1.25f, Screen.width / (float)Mathf.Max(1, Screen.height)); int w = Mathf.Clamp(Mathf.RoundToInt(H * asp / 2) * 2, 340, 960); quad.localScale = new Vector3(w / (float)H, 1, 1);
+            float asp = aspectOverride > 0 ? aspectOverride : Screen.width / (float)Mathf.Max(1, Screen.height); int w = Mathf.Clamp(Mathf.RoundToInt(H * asp / 2) * 2, 340, 960); float pic = w / (float)H, fit = Mathf.Max(1, pic / asp); quad.localScale = new Vector3(pic, 1, 1); outCam.orthographicSize = .5f * fit; spanX = asp * fit / pic; spanY = fit; // odd window shapes get black bars, never a cropped picture
             if (rt != null && w == W) return; W = w; if (rt != null) { Cam.targetTexture = null; rt.Release(); Object.Destroy(rt); }
             rt = new RenderTexture(W, H, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { filterMode = FilterMode.Point }; Cam.targetTexture = rt; Hud?.Dispose(); Hud = new PixelScreen(W, H, true); mat.SetTexture("_MainTex", rt); mat.SetTexture("_Hud", Hud.Tex);
         }
@@ -55,7 +55,7 @@ namespace HadalLine
         /// <summary>Batch mode has no window and skips the normal camera pass, so tests ask for it.</summary>
         public void RenderNow() { Cam.Render(); outCam.Render(); }
         /// <summary>Mouse position in HUD pixels, y down.</summary>
-        public Vector2Int Mouse(Vector2 m) => new Vector2Int((int)(m.x / Mathf.Max(1, Screen.width) * W), H - 1 - (int)(m.y / Mathf.Max(1, Screen.height) * H));
+        public Vector2Int Mouse(Vector2 m) => new Vector2Int(Mathf.FloorToInt(((m.x / Mathf.Max(1, Screen.width) - .5f) * spanX + .5f) * W), H - 1 - Mathf.FloorToInt(((m.y / Mathf.Max(1, Screen.height) - .5f) * spanY + .5f) * H));
 
         // ------------------------------------------------------------------ photographs
 

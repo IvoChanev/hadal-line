@@ -26,6 +26,7 @@ namespace HadalLine
             culture = System.Globalization.CultureInfo.CurrentCulture; System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture; // 0.5, never 0,5
             Application.runInBackground = true; QualitySettings.vSyncCount = 1; Sensitivity = PlayerPrefs.GetFloat("hadal.sens", 1); Volume = PlayerPrefs.GetFloat("hadal.vol", .8f); VoiceOn = PlayerPrefs.GetInt("hadal.voice", 1) == 1; Hints = dev != null || PlayerPrefs.GetInt("hadal.hints", 1) == 1; address = PlayerPrefs.GetString("hadal.addr", "");
             dev = DevHarness.FromArgs(this); AudioListener.volume = dev != null ? 0 : Volume; // automated tests are always silent
+            GameWindow.Begin(dev == null);
             Rig = new Ps1Rig(transform); Audio = new AudioDirector(this); var v = new GameObject("Voice", typeof(AudioSource)); v.transform.SetParent(transform, false); voice = v.AddComponent<Voice>(); if (dev == null) OpenMenu(); else dev.Begin();
         }
         System.Globalization.CultureInfo culture;
@@ -131,12 +132,12 @@ namespace HadalLine
 
         void Update()
         {
-            Inp.Hook(); float dt = Mathf.Min(Time.deltaTime, .1f); AudioListener.volume = dev != null ? 0 : Volume; Rig.Resize(); Rig.Hud.Clear(PixelScreen.Clear0); dev?.Tick(); Pump();
+            Inp.Hook(); float dt = Mathf.Min(Time.deltaTime, .1f); AudioListener.volume = dev != null ? 0 : Volume; GameWindow.Tick(); Rig.Resize(); Rig.Hud.Clear(PixelScreen.Clear0); dev?.Tick(); Pump();
             if (screen == Screen_.Play || screen == Screen_.Report) Play(dt); else { MenuBackdrop(dt); Audio.Menu(); DrawMenus(); }
             bool free = screen != Screen_.Play || paused; if (!Application.isBatchMode) { Cursor.lockState = free ? CursorLockMode.None : CursorLockMode.Locked; Cursor.visible = free; }
             Inp.Typed = "";
         }
-        void LateUpdate() { Rig.Present(); if (Application.isBatchMode && dev != null && dev.WantsPicture) Rig.RenderNow(); }
+        void LateUpdate() { Rig.Present(); dev?.AfterPicture(); if (Application.isBatchMode && dev != null && dev.WantsPicture) Rig.RenderNow(); }
 
         void Play(float dt)
         {
@@ -208,7 +209,7 @@ namespace HadalLine
             if (!typing) for (int i = Chat.Count - 1, y = 150; i >= 0 && i > Chat.Count - 4 && Time.time - Chat[i].At < 12; i--, y -= 11) { int w = PixelScreen.Width(Chat[i].Show) + 8; h.Shade(3, y - 2, w, 11, Black, .8f); h.Text(7, y, Chat[i].Show, Chat[i].Mine ? Dim : Amber); }
             if (Time.time < photoUntil) { int x = h.W - photo.W - 10, y = 90; h.Fill(x - 5, y - 5, photo.W + 10, photo.H + 22, new Color32(206, 200, 178, 255)); h.Blit(photo, x, y); h.Text(x, y + photo.H + 5, photoUntil - Time.time < 4.5f && S.PhotoOmen > 0 ? "WHAT IS THAT BEHIND IT" : "PHOTO TAKEN", Black); }
             if (typing) { h.Fill(0, h.H - 13, h.W, 13, Black); h.Text(6, h.H - 10, "SAY> " + draft + (Mathf.Repeat(Time.time, .6f) < .3f ? "_" : ""), Amber); } if (voice.Talking) { h.Text(6, 6, "TALKING", Red); h.Box(52, 6, 42, 7, Dim); h.Fill(53, 7, (int)(40 * voice.Level), 5, Red); } if (!Solo && VoiceOn && voice.Status != "" && S.PhaseTime < 12 && S.Phase == Phase.Descent) h.Text(6, 34, voice.Status, Dim);
-            if (Solo) h.TextR(h.W - 5, h.H - 22, S.Out && pil ? "[TAB] SWITCH TO THE DIVER" : "[TAB] SWITCH SEAT", Amber); if (card) DrawCard(h, ActiveRole, 40); if (paused) { h.Shade(0, 0, h.W, h.H, Black, .78f); h.TextC(c, 40, "PAUSED", White, 2); if (!Solo) h.TextC(c, 62, "THE SEA IS NOT", Dim); int py = 86; if (Button(h, c, py, "RETURN")) paused = false; Options(h, py + 22); if (Button(h, c, py + 114, "LEAVE THE DIVE")) OpenMenu(); }
+            if (Solo) h.TextR(h.W - 5, h.H - 22, S.Out && pil ? "[TAB] SWITCH TO THE DIVER" : "[TAB] SWITCH SEAT", Amber); if (card) DrawCard(h, ActiveRole, 40); if (paused) { h.Shade(0, 0, h.W, h.H, Black, .78f); h.TextC(c, 40, "PAUSED", White, 2); if (!Solo) h.TextC(c, 62, "THE SEA IS NOT", Dim); int py = 86; if (Button(h, c, py, "RETURN")) paused = false; Options(h, py + 22); if (Button(h, c, py + 132, "LEAVE THE DIVE")) OpenMenu(); }
         }
         static readonly Color32 Good = new Color32(120, 230, 140, 255);
         static readonly string[] pilotCard = { "W S      FORWARD / BACK", "A D      TURN", "SHIFT CTRL (Q C)   UP / DOWN", "F        HEADLAMP", "SPACE    SHOCK THE HULL", "R        REEL YOUR PARTNER IN (HOLD)", "E        DROP THE WEIGHTS, WHEN ALL IS DONE", "RMB      LEAN CLOSER", "V TALK (HOLD)    T TYPE", "", "SHARK: [SPACE] WHEN IT IS UNDER 20 M", "SQUID: LAMP OFF, HANDS OFF", "SUIT: TURN YOUR LAMP ON IT" };
@@ -224,7 +225,8 @@ namespace HadalLine
         {
             int c = h.W / 2; h.TextC(c, y, "MOUSE " + Sensitivity.ToString("0.0"), White); if (Button(h, c - 70, y, "-")) Set(-.1f, 0); if (Button(h, c + 70, y, "+")) Set(.1f, 0); y += 18; h.TextC(c, y, "VOLUME " + Mathf.RoundToInt(Volume * 10), White); if (Button(h, c - 70, y, "-")) Set(0, -.1f); if (Button(h, c + 70, y, "+")) Set(0, .1f); y += 18;
             if (Button(h, c, y, "VOICE CHAT: " + (VoiceOn ? "ON" : "OFF"))) { VoiceOn = !VoiceOn; PlayerPrefs.SetInt("hadal.voice", VoiceOn ? 1 : 0); if (!VoiceOn) voice.Close(); else if (screen == Screen_.Play && !Solo) voice.Open(); } y += 18;
-            if (Button(h, c, y, "ON-SCREEN HINTS: " + (Hints ? "ON" : "OFF"))) { Hints = !Hints; PlayerPrefs.SetInt("hadal.hints", Hints ? 1 : 0); }
+            if (Button(h, c, y, "ON-SCREEN HINTS: " + (Hints ? "ON" : "OFF"))) { Hints = !Hints; PlayerPrefs.SetInt("hadal.hints", Hints ? 1 : 0); } y += 18;
+            if (Button(h, c, y, GameWindow.Label)) GameWindow.Toggle();
         }
         void Set(float s, float v) { Sensitivity = Mathf.Clamp(Sensitivity + s, .1f, 4); Volume = Mathf.Clamp01(Volume + v); PlayerPrefs.SetFloat("hadal.sens", Sensitivity); PlayerPrefs.SetFloat("hadal.vol", Volume); }
 
@@ -242,13 +244,13 @@ namespace HadalLine
             switch (screen)
             {
                 case Screen_.Menu:
-                    h.Shade(c - 118, 24, 236, 218, Black, .5f); h.TextC(c, 34, "HADAL LINE", White, 3); h.TextC(c, 62, "TWO PEOPLE. ONE STEEL BALL. 3800 METRES.", Dim); int y = 88; if (Button(h, c, y, "HOST A ROOM")) HostRoom(hostRole); y += 18; if (Button(h, c, y, "JOIN WITH A CODE")) { screen = Screen_.Room; notice = ""; roomCode = ""; PeerReady = false; } y += 18; if (Button(h, c, y, "SOLO PRACTICE")) { StartSolo(UnityEngine.Random.Range(1, 1 << 30), difficulty); return; } y += 18; if (Button(h, c, y, "HOW TO PLAY")) { screen = Screen_.HowTo; howPage = 0; } y += 18; if (Button(h, c, y, "SETTINGS")) screen = Screen_.Settings; y += 18; if (Button(h, c, y, "SAME NETWORK (NO INTERNET)")) { screen = Screen_.Join; notice = ""; PeerReady = false; } y += 18; if (Button(h, c, y, "QUIT")) Application.Quit(); h.TextC(c, 222, notice, Red); h.TextR(h.W - 5, h.H - 10, "V" + Application.version, Dim); break;
+                    h.Shade(c - 118, 24, 236, 218, Black, .5f); h.TextC(c, 34, "HADAL LINE", White, 3); h.TextC(c, 62, "TWO PEOPLE. ONE STEEL BALL. 3800 METRES.", Dim); int y = 88; if (Button(h, c, y, "HOST A ROOM")) HostRoom(hostRole); y += 18; if (Button(h, c, y, "JOIN WITH A CODE")) { screen = Screen_.Room; notice = ""; roomCode = ""; PeerReady = false; } y += 18; if (Button(h, c, y, "SOLO PRACTICE")) { StartSolo(UnityEngine.Random.Range(1, 1 << 30), difficulty); return; } y += 18; if (Button(h, c, y, "HOW TO PLAY")) { screen = Screen_.HowTo; howPage = 0; } y += 18; if (Button(h, c, y, "SETTINGS")) screen = Screen_.Settings; y += 18; if (Button(h, c, y, "SAME NETWORK (NO INTERNET)")) { screen = Screen_.Join; notice = ""; PeerReady = false; } y += 18; if (Button(h, c, y, "QUIT")) Application.Quit(); h.TextC(c, 222, notice, Red); h.TextR(h.W - 5, h.H - 10, "V" + Application.version, Dim); h.Text(5, h.H - 10, GameWindow.Full ? "[F11] WINDOW" : "[F11] FULLSCREEN", Dim); break;
                 case Screen_.HowTo:
                     h.Shade(20, 10, h.W - 40, 250, Black, .82f); h.TextC(c, 18, howPage == 0 ? "HOW TO PLAY" : "WHAT LIVES DOWN THERE", Amber, 2); int ty = 44; void Entry(string a, string b) { h.Text(34, ty, a, Amber); ty = h.Wrap(34, ty + 11, (h.W - 68) / 6, b, White, 10) + 7; }
                     if (howPage == 0) { Entry("YOU SIT BACK TO BACK IN A STEEL BALL", "DO FOUR JOBS ON THE SEA FLOOR, THEN GO HOME. THE GAME ALWAYS TELLS YOU THE NEXT STEP. TALK TO EACH OTHER: HOLD [V]."); Entry("PILOT", "DRIVES. FOLLOW THE ARROW TO EACH JOB. WORKS THE HEADLAMP AND THE ELECTRIC SHOCK. REELS THE PARTNER IN."); Entry("ENGINEER", "WATCHES THE SONAR, DRILLS, TAKES PHOTOS, TYPES CODES, CHANGES FUSES AND PUMPS WATER."); Entry("LEAKS", "CAN ONLY BE FIXED FROM OUTSIDE. THE ENGINEER SWIMS OUT THROUGH THE HATCH AND WELDS THE CRACK. WATCH YOUR AIR."); }
                     else { Entry("THE SHARK", "OLDER THAN PEOPLE. IT CIRCLES, THEN CHARGES. LET IT COME CLOSE. UNDER 20 METRES, SHOCK THE HULL. TOO EARLY DOES NOTHING. THE ENGINEER SEES THE DISTANCE, THE PILOT HAS THE BUTTON."); Entry("THE SQUID", "EYES AS BIG AS YOUR WINDOW. LIGHT DRAWS IT. BOTH OF YOU: LIGHTS OFF, HANDS OFF, UNTIL IT GETS BORED. NEVER SHOCK IT."); Entry("THE SUIT", "AN OLD DIVING SUIT WITH NOBODY IN IT. IT CANNOT MOVE WHILE YOUR LAMP IS ON IT. IF IT REACHES THE HATCH: ENGINEER HOLDS IT SHUT, PILOT SHAKES IT OFF."); }
                     if (Button(h, c - 60, 246, howPage == 0 ? "THE MONSTERS >" : "< THE BASICS")) howPage = 1 - howPage; if (Button(h, c + 60, 246, "BACK")) screen = Screen_.Menu; break;
-                case Screen_.Settings: h.Shade(c - 128, 44, 256, 184, Black, .7f); h.TextC(c, 54, "SETTINGS", Amber, 2); Options(h, 84); h.TextC(c, 164, "HOLD [V] TO TALK. RECENT SPEECH STAYS IN", Dim); h.TextC(c, 174, "MEMORY FOR ONE DIVE. THINGS MAY REPEAT IT.", Dim); if (Button(h, c, 204, "BACK")) screen = Screen_.Menu; break;
+                case Screen_.Settings: h.Shade(c - 128, 44, 256, 184, Black, .7f); h.TextC(c, 54, "SETTINGS", Amber, 2); Options(h, 84); h.TextC(c, 180, "HOLD [V] TO TALK. RECENT SPEECH STAYS IN", Dim); h.TextC(c, 190, "MEMORY FOR ONE DIVE. THINGS MAY REPEAT IT.", Dim); if (Button(h, c, 212, "BACK")) screen = Screen_.Menu; break;
                 case Screen_.Room:
                     bool calling = net != null; if (!calling) { roomCode = RelayLink.CleanCode(roomCode + Inp.Typed); if (Inp.RawDown(Key.Backspace) && roomCode.Length > 0) roomCode = roomCode.Substring(0, roomCode.Length - 1); if (Inp.PasteDown) roomCode = RelayLink.CleanCode(GUIUtility.systemCopyBuffer); }
                     h.Shade(c - 140, 40, 280, 190, Black, .7f); h.TextC(c, 52, "JOIN WITH A CODE", Amber, 2); h.TextC(c, 80, "TYPE OR PASTE YOUR PARTNER'S ROOM CODE", Dim); h.Box(c - 90, 92, 180, 27, Dim); h.TextC(c, 99, roomCode + (!calling && Mathf.Repeat(Time.time, .6f) < .3f ? "_" : " "), White, 2);

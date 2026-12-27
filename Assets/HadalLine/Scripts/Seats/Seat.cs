@@ -11,7 +11,7 @@ namespace HadalLine
         public static bool Locked; public static string Typed = ""; static Keyboard hooked;
         public static bool Held(Key k) => !Locked && Keyboard.current != null && Keyboard.current[k].isPressed;
         public static bool Down(Key k) => !Locked && RawDown(k);
-        public static bool RawDown(Key k) => Keyboard.current != null && Keyboard.current[k].wasPressedThisFrame;
+        public static bool RawDown(Key k) => Keyboard.current != null && Keyboard.current[k].wasPressedThisFrame && !(k == Key.Enter && Keyboard.current.altKey.isPressed); // Alt+Enter is fullscreen
         public static float Axis(Key neg, Key pos) => (Held(pos) ? 1 : 0) - (Held(neg) ? 1 : 0);
         public static Vector2 Look => Locked || Mouse.current == null ? Vector2.zero : Mouse.current.delta.ReadValue();
         public static bool Click => !Locked && RawClick; public static bool RawClick => Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;

@@ -30,9 +30,23 @@ namespace HadalLine.EditorTools
         }
         static BuildReport Build(string exe)
         {
-            EnsureScene(); var r = BuildPipeline.BuildPlayer(new[] { ScenePath }, exe, BuildTarget.StandaloneWindows64, BuildOptions.None);
+            EnsureScene(); SetIcon(); var r = BuildPipeline.BuildPlayer(new[] { ScenePath }, exe, BuildTarget.StandaloneWindows64, BuildOptions.None);
             Debug.Log($"HADAL BUILD {r.summary.result} errors={r.summary.totalErrors} size={r.summary.totalSize / 1048576}MB -> {exe}"); return r;
         }
+        /// <summary>Each size is its own drawing in Assets/HadalLine/Icon, so the small ones stay readable.</summary>
+        [MenuItem("Hadal Line/Apply Game Icon")]
+        public static void SetIcon()
+        {
+            var target = UnityEditor.Build.NamedBuildTarget.Standalone; var sizes = PlayerSettings.GetIconSizes(target, IconKind.Any); var have = new[] { 16, 32, 48, 64, 128, 256 };
+            foreach (int n in have)
+            {
+                var im = (TextureImporter)AssetImporter.GetAtPath(IconPath(n)); if (im.textureCompression == TextureImporterCompression.Uncompressed && im.filterMode == FilterMode.Point && !im.mipmapEnabled) continue;
+                im.textureCompression = TextureImporterCompression.Uncompressed; im.filterMode = FilterMode.Point; im.mipmapEnabled = false; im.alphaIsTransparency = true; im.SaveAndReimport();
+            }
+            PlayerSettings.SetIcons(target, sizes.Select(s => AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath(have.Where(n => n >= s).DefaultIfEmpty(256).First()))).ToArray(), IconKind.Any); AssetDatabase.SaveAssets();
+        }
+        static string IconPath(int size) => $"Assets/HadalLine/Icon/icon_{size}.png";
+
         /// <summary>Batch mode entry: Unity -batchmode -executeMethod HadalLine.EditorTools.HadalTools.BatchBuild -hadal-exe PATH</summary>
         public static void BatchBuild()
         {
