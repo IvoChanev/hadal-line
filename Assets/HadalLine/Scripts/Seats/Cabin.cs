@@ -6,8 +6,8 @@ namespace HadalLine
     public sealed class Cabin
     {
         public const float R = 1.45f; const float FrontHole = 24.5f, RearHole = 12f;
-        public readonly Transform Ball; readonly Game g; readonly Transform inside, outside, water, hatchWheel, hatchJet, suitHand; readonly Transform[] jets = new Transform[SimState.LeakCount], cracks = new Transform[SimState.LeakCount], chest = new Transform[2], head = new Transform[2], props = new Transform[2];
-        readonly Material headlamps, tail; float flicker = 1, flash, spin;
+        public readonly Transform Ball; readonly Game g; readonly Transform inside, outside, water, hatchWheel, hatchJet, suitHand, stranger, strangerHead, fist; readonly Transform[] steam = new Transform[2], hollow = new Transform[2], jets = new Transform[SimState.LeakCount], cracks = new Transform[SimState.LeakCount], chest = new Transform[2], head = new Transform[2], props = new Transform[2];
+        readonly Material headlamps, tail; float flicker = 1, flash, spin, fistT = 1, fistSide = 1; bool fistPunch; readonly float[] jerk = new float[2], jerkV = new float[2];
 
         public Cabin(Game game)
         {
@@ -39,7 +39,10 @@ namespace HadalLine
             hatchJet = Jet(hd); var hk = new MeshKit().Col(.55f, .56f, .5f); for (int i = 0; i < 4; i++) hk.Tube(new Vector3(-.06f + i * .04f, 0, 0), new Vector3(-.07f + i * .045f, -.17f + (i == 0 ? .05f : 0), .03f), .022f, .017f, 6); hk.Ball(new Vector3(0, .06f, 0), new Vector3(.10f, .10f, .05f), 8, 5); suitHand = Kit.Go("its glove", inside, hk.Build(), Kit.Mat("brass", .03f), hd * (R - .1f)).transform; suitHand.gameObject.SetActive(false);
             var waterMat = Kit.Blend(Kit.Tex("water"), new Color(.8f, .95f, .95f, .85f), .12f, false); waterMat.SetVector("_Scroll", new Vector4(.03f, .02f)); water = Kit.Go("water inside", inside, new MeshKit().Wall(new Vector3(-1, 0, -1), Vector3.right * 2, Vector3.forward * 2, Vector3.up, 8, 8, 1.2f).Build(), waterMat).transform;
 
-            for (int i = 0; i < 2; i++) { head[i] = WorldView.MakeCrew(inside, i == 0 ? new Color(1.1f, 1.7f, 2.6f) : new Color(3.2f, 1.7f, .6f), i == 0 ? new Color(.05f, .12f, .24f) : new Color(.45f, .14f, .03f), out chest[i]); chest[i].localPosition = new Vector3(0, -.50f, i == 0 ? .19f : -.29f); }
+            for (int i = 0; i < 2; i++) { head[i] = WorldView.MakeCrew(inside, i == 0 ? new Color(1.1f, 1.7f, 2.6f) : new Color(3.2f, 1.7f, .6f), i == 0 ? new Color(.05f, .12f, .24f) : new Color(.45f, .14f, .03f), out chest[i]); chest[i].localPosition = new Vector3(0, -.50f, i == 0 ? .19f : -.29f); var hk2 = new MeshKit().Col(.004f, .004f, .004f); foreach (int s in new[] { -1, 1 }) hk2.Ball(new Vector3(s * .036f, .022f, .082f), new Vector3(.026f, .024f, .022f), 7, 5); hk2.Ball(new Vector3(0, -.062f, .08f), new Vector3(.03f, .04f, .022f), 7, 5); hollow[i] = Kit.Go("hollow", head[i], hk2.Build(), Kit.Mat("white")).transform; hollow[i].gameObject.SetActive(false); }
+            stranger = Kit.Go("the passenger", inside, null, null, StrangerAt).transform; strangerHead = Horrors.Stranger(stranger); stranger.gameObject.SetActive(false);
+            fist = Kit.Go("your hand", g.transform, Horrors.Hand(new Color(1.15f, .88f, .72f), true), Kit.Mat("skin", .05f)).transform; fist.gameObject.SetActive(false);
+            var steamMat = Kit.Blend(Kit.Tex("jet"), new Color(1, 1, 1, .55f), .5f, false); steamMat.SetVector("_Scroll", new Vector4(0, -5, 0, 0)); for (int i = 0; i < 2; i++) { var sk = new MeshKit().Col(.9f, .95f, 1); foreach (int x in new[] { -1, 0, 1 }) sk.Tube(new Vector3(x * .5f, .9f, 1.75f), new Vector3(x * 1.1f, 2.6f, 2.6f), .08f, .8f, 7, false, false, 4, 3); steam[i] = Kit.Go("steam", Ball, sk.Build(), steamMat, default, Quaternion.Euler(0, i * 180, 0)).transform; steam[i].gameObject.SetActive(false); }
 
             // ---- from outside
             k = new MeshKit().Col(2.0f, 1.45f, .5f).Ball(Vector3.zero, Vector3.one * 1.7f, 24, 18, Mathf.Asin((hr + .02f) / 1.7f) * Mathf.Rad2Deg, 180 - Mathf.Asin((rr + .02f) / 1.7f) * Mathf.Rad2Deg, false, 1.6f); Kit.Go("shell", outside, k.Build(), Kit.Mat("hull", .01f, true)); k = new MeshKit().Col(1.3f, 1.3f, 1.25f);
@@ -50,39 +53,62 @@ namespace HadalLine
             Kit.Go("tail lamp", outside, new MeshKit().Ball(new Vector3(0, -.75f, -1.60f), Vector3.one * .09f, 8, 5).Build(), tail); Kit.Label("HADAL LINE 03", outside, new Vector3(1.46f, .42f, .80f), Quaternion.LookRotation(new Vector3(-1.46f, -.42f, -.80f)), .17f, new Color32(30, 26, 18, 255), new Color32(200, 150, 50, 255));
         }
 
+        static readonly Vector3 StrangerAt = new Vector3(.62f, -.56f, -.05f);
+        /// <summary>Where the lampreys bite, seen from the seat behind that window: 0-2 in front, 3-5 at the back.</summary>
+        public static Vector3 MouthAt(int i) => i switch { 0 => new Vector3(-.28f, .17f, 1.50f), 1 => new Vector3(.29f, .10f, 1.50f), 2 => new Vector3(0, -.22f, 1.50f), 3 => new Vector3(-.125f, .10f, 1.52f), 4 => new Vector3(.13f, .05f, 1.52f), _ => new Vector3(-.01f, -.12f, 1.52f) };
+
         public void Pose(Vector3 p, float yaw, float pitch, float roll) => Ball.SetPositionAndRotation(p, Quaternion.Euler(pitch, yaw, roll));
         public void Flash() => flash = 1;
+        /// <summary>Somebody's head takes a hit.</summary>
+        public void Slapped(int seat, float side) => jerkV[seat] += side * 900;
+        /// <summary>Your own hand: a slap from the side, or a punch straight ahead.</summary>
+        public void Swing(float side, bool punch) { fistT = 0; fistSide = side; fistPunch = punch; }
+
+        static void Show(Transform t, bool on) { if (t.gameObject.activeSelf != on) t.gameObject.SetActive(on); }
 
         /// <param name="who">The seat this player is in, so their own body stays out of the way.</param>
-        public void Tick(SimState s, Role who, PilotInput p, EngineerInput e, bool viewOutside, float dt)
+        public void Tick(SimState s, Role who, SeatInput[] ins, bool viewOutside, bool madness, float dt)
         {
-            if (outside.gameObject.activeSelf != viewOutside) outside.gameObject.SetActive(viewOutside); float t = Time.time; float squeeze = 1 - .08f * (1 - s.Hull / 100f) - .02f * Mathf.Sin(t * .35f) * (1 - s.Hull / 130f); inside.localScale = Vector3.Lerp(inside.localScale, new Vector3(squeeze, squeeze, 1), dt); // the hull really does come in on you
-            for (int i = 0; i < jets.Length; i++) { bool on = s.Leaks[i] > 0; if (jets[i].gameObject.activeSelf != on) jets[i].gameObject.SetActive(on); if (cracks[i].gameObject.activeSelf != on) cracks[i].gameObject.SetActive(on); if (!on) continue; float j = .5f + s.Leaks[i] * .5f; jets[i].localScale = new Vector3(j * Random.Range(.75f, 1.25f), j * Random.Range(.9f, 1.1f), j * Random.Range(.75f, 1.25f)); cracks[i].localScale = Vector3.one * (.35f + .65f * s.Leaks[i]); }
-            float forced = s.Suit == SuitMode.Cling || s.Force > .02f ? s.Force : 0; bool gap = forced > .35f; if (hatchJet.gameObject.activeSelf != gap) hatchJet.gameObject.SetActive(gap); if (gap) hatchJet.localScale = Vector3.one * (forced * Random.Range(1.0f, 1.6f)); spin += dt * (s.Suit == SuitMode.Cling ? (e.Hatch ? -60 : 150) * (Mathf.Repeat(t, .9f) < .45f ? 1 : .1f) : 0); hatchWheel.localRotation = Quaternion.LookRotation(SimState.HatchDir, Vector3.forward) * Quaternion.Euler(0, 0, spin + s.HatchWork * 400);
-            suitHand.gameObject.SetActive(forced > .5f); if (forced > .5f) { suitHand.localPosition = SimState.HatchDir * (R - .08f - (forced - .5f) * .5f) + new Vector3(.25f, 0, 0); suitHand.localRotation = Quaternion.Euler(Mathf.Sin(t * 7) * 14, 160, Mathf.Sin(t * 5) * 10); }
+            Show(outside, viewOutside); float t = Time.time; float squeeze = 1 - .08f * (1 - s.Hull / 100f) - .02f * Mathf.Sin(t * .35f) * (1 - s.Hull / 130f); inside.localScale = Vector3.Lerp(inside.localScale, new Vector3(squeeze, squeeze, 1), dt); // the hull really does come in on you
+            for (int i = 0; i < jets.Length; i++) { bool on = s.Leaks[i] > 0; Show(jets[i], on); Show(cracks[i], on); if (!on) continue; float j = .5f + s.Leaks[i] * .5f; jets[i].localScale = new Vector3(j * Random.Range(.75f, 1.25f), j * Random.Range(.9f, 1.1f), j * Random.Range(.75f, 1.25f)); cracks[i].localScale = Vector3.one * (.35f + .65f * s.Leaks[i]); }
+            bool atHatch = s.Is(Foe.Suit, Mode.Press); float forced = atHatch ? s.Danger : 0; bool gap = forced > .35f, holding = ins[0].Hatch || ins[1].Hatch; Show(hatchJet, gap); if (gap) hatchJet.localScale = Vector3.one * (forced * Random.Range(1.0f, 1.6f)); spin += dt * (atHatch ? (holding ? -60 : 150) * (Mathf.Repeat(t, .9f) < .45f ? 1 : .1f) : 0); hatchWheel.localRotation = Quaternion.LookRotation(SimState.HatchDir, Vector3.forward) * Quaternion.Euler(0, 0, spin + Mathf.Max(s.C[0].Hatch, s.C[1].Hatch) * 400);
+            Show(suitHand, forced > .5f); if (forced > .5f) { suitHand.localPosition = SimState.HatchDir * (R - .08f - (forced - .5f) * .5f) + new Vector3(.25f, 0, 0); suitHand.localRotation = Quaternion.Euler(Mathf.Sin(t * 7) * 14, 160, Mathf.Sin(t * 5) * 10); }
             float level = WaterLevel(s), wr = Mathf.Sqrt(Mathf.Max(.02f, R * R - level * level)) * .74f; water.localPosition = new Vector3(0, level + Mathf.Sin(t * 1.7f) * .008f, 0); water.localScale = new Vector3(wr, 1, wr); water.gameObject.SetActive(s.Water > 1);
+            for (int i = 0; i < 2; i++) { bool on = ins[i].Steam && !s.C[i].Out && s.Power > 0; Show(steam[i], on); if (on) steam[i].localScale = new Vector3(Random.Range(.9f, 1.15f), Random.Range(.85f, 1.2f), 1); }
 
             for (int i = 0; i < 2; i++)
             {
-                bool here = (int)who != i && !(i == 1 && s.Out); if (i == 1 && viewOutside) here = false; if (chest[i].gameObject.activeSelf != here) chest[i].gameObject.SetActive(here); if (!here) continue; float ly = i == 0 ? p.LookYaw : e.LookYaw, lp = i == 0 ? p.LookPitch : e.LookPitch; float body = Mathf.Clamp(ly * .45f, -70, 70); chest[i].localRotation = Quaternion.Slerp(chest[i].localRotation, Quaternion.Euler(0, body + i * 180, 0), dt * 8); head[i].localRotation = Quaternion.Slerp(head[i].localRotation, Quaternion.Euler(Mathf.Clamp(lp, -45, 40), Mathf.Clamp(ly - body, -100, 100), 0), dt * 10);
+                bool here = (int)who != i && !s.C[i].Out && !viewOutside && (i == 0 || s.Phase != Phase.Lobby || s.Partner || g.Solo) && (i == 1 || s.Phase != Phase.Lobby || s.Partner || g.Solo); Show(chest[i], here); if (!here) continue; float ly = ins[i].LookYaw, lp = ins[i].LookPitch; bool panic = s.C[i].Panic > 0; if (panic) { ly = Mathf.Sin(t * 9) * 50; lp = 20 + Mathf.Sin(t * 13) * 12; }
+                jerkV[i] += (-jerk[i] * 160 - jerkV[i] * 10) * dt; jerk[i] += jerkV[i] * dt; float body = Mathf.Clamp(ly * .45f, -70, 70); chest[i].localRotation = Quaternion.Slerp(chest[i].localRotation, Quaternion.Euler(0, body + i * 180, 0), dt * 8); head[i].localRotation = Quaternion.Slerp(head[i].localRotation, Quaternion.Euler(Mathf.Clamp(lp, -45, 40), Mathf.Clamp(ly - body, -100, 100), 0), dt * 10) * Quaternion.Euler(0, jerk[i] * dt * 6, jerk[i] * dt * -9); Show(hollow[i], madness);
             }
-            headlamps.SetColor("_Color", new Color(1, .96f, .8f) * (s.LampLit ? 1 : .06f)); headlamps.SetFloat("_Emission", s.LampLit ? 1.6f : .05f); tail.SetColor("_Color", new Color(1, .06f, .03f) * (s.LampLit ? 1 : .1f)); foreach (var q in props) q.Rotate(0, 0, (s.DriveLive ? p.Thrust * 900 + p.Turn * 300 : 0) * dt, Space.Self);
+
+            // the one who was not on the list. It is always looking at you, whoever you are
+            bool third = s.Foe == Foe.Passenger && s.Mode != Mode.Leave && !viewOutside; Show(stranger, third && !(s.FoeLit && Mathf.Repeat(t * 9, 1) < s.Ward * .8f)); if (third)
+            {
+                var eye = g.Rig.Cam.transform.position; var to = Ball.InverseTransformPoint(eye) - StrangerAt; to.y = 0; stranger.localPosition = StrangerAt + to.normalized * (s.Danger * .16f) + Random.insideUnitSphere * (.003f + s.Ward * .02f); stranger.localRotation = Quaternion.Slerp(stranger.localRotation, Quaternion.LookRotation(to.normalized), dt * 1.5f); strangerHead.rotation = Quaternion.Slerp(strangerHead.rotation, Quaternion.LookRotation(eye - strangerHead.position, Ball.up) * Quaternion.Euler(0, 0, 12 + Mathf.Sin(t * .7f) * 9), dt * 5);
+            }
+
+            if (fistT < 1)
+            {
+                fistT = Mathf.Min(1, fistT + dt * (fistPunch ? 4.2f : 3.4f)); var cam = g.Rig.Cam.transform; float k = fistT, reach = Mathf.Sin(k * 3.14159f); Show(fist, true); if (fistPunch) fist.SetPositionAndRotation(cam.TransformPoint(new Vector3(fistSide * .16f, -.20f + reach * .10f, .18f + reach * .42f)), cam.rotation * Quaternion.Euler(-14, fistSide * -10, 0)); else fist.SetPositionAndRotation(cam.TransformPoint(new Vector3(fistSide * Mathf.Lerp(.42f, -.30f, k), -.10f + reach * .06f, .20f + reach * .20f)), cam.rotation * Quaternion.Euler(0, fistSide * Mathf.Lerp(40, -60, k), fistSide * -80)); if (fistT >= 1) Show(fist, false);
+            }
+            headlamps.SetColor("_Color", new Color(1, .96f, .8f) * (s.LampLit ? 1 : .06f)); headlamps.SetFloat("_Emission", s.LampLit ? 1.6f : .05f); tail.SetColor("_Color", new Color(1, .06f, .03f) * (s.LampLit ? 1 : .1f)); foreach (var q in props) q.Rotate(0, 0, (s.DriveLive ? ins[0].Z * 900 + ins[0].X * 300 : 0) * dt, Space.Self);
         }
         public static float WaterLevel(SimState s) => Mathf.Lerp(-1.32f, .66f, s.Water / 100f);
 
-        /// <summary>All the light there is, for whichever pair of eyes is looking.</summary>
-        public void Light(SimState s, Role who, EngineerInput e, Vector3 diver, Vector3 spark, bool alarm, float dt)
+        /// <summary>All the light there is, for whichever pair of eyes is looking. The shader takes eight, so the ones that matter come first.</summary>
+        public void Light(SimState s, WorldView view, Role who, SeatInput[] ins, Vector3[] divers, bool alarm, float dt)
         {
-            var rig = g.Rig; rig.Lights.Clear(); bool isOut = who == Role.Engineer && s.Out; flash = Mathf.MoveTowards(flash, 0, dt * 1.9f); var water = WorldView.Water(s.Depth); rig.Fog = water; rig.FogDensity = Mathf.Lerp(.05f, .026f, Mathf.Clamp01(s.Depth / 1500)); rig.Ambient = water * .8f + new Color(.004f, .005f, .006f);
-            bool sick = s.Power < 15 || s.Shark == SharkMode.Charge || s.Squid == SquidMode.Grab || s.Suit == SuitMode.Cling; if (Random.value < dt * (sick ? 7 : .25f)) flicker = Random.Range(.05f, .6f); flicker = Mathf.MoveTowards(flicker, 1, dt * 3.5f); var pos = Ball.position; var rot = Ball.rotation;
-            if (flash > 0) rig.Lights.Add(HLight.Point(pos + rot * new Vector3(0, .4f, 1.9f), 46, new Color(1.5f, 2.1f, 3.4f) * (flash * (Mathf.Repeat(Time.time * 17, 1) < .7f ? 1 : .3f))));
-            if (s.LampLit) { var fw = rot * Quaternion.Euler(6, 0, 0) * Vector3.forward; rig.Lights.Add(HLight.Spot(pos + fw * 1.75f + Vector3.up * .5f, fw, 46, 32, new Color(2.3f, 2.25f, 1.85f) * Mathf.Lerp(.35f, 1, flicker))); var bk = rot * new Vector3(0, -.12f, -1); rig.Lights.Add(HLight.Spot(pos + bk * 1.8f, bk, 24, 62, new Color(1.5f, .10f, .05f))); }
-            if (s.TorchLit) { var f = e.Look * Vector3.forward; rig.Lights.Add(HLight.Spot(diver + Vector3.up * .22f - f * .3f, f, 30, 30, new Color(1.7f, 1.75f, 1.6f))); }
-            if (s.Out && s.Welding) rig.Lights.Add(HLight.Point(spark, 6, new Color(1.6f, 1.9f, 2.6f) * Random.Range(.25f, 1.2f)));
-            if (s.CabinLit) rig.Lights.Add(HLight.Point(rot * new Vector3(0, 1.12f, .05f) + pos, 3.0f, new Color(1.0f, .66f, .32f) * (1.55f * flicker))); float scr = s.Power > 0 ? s.CabinLit ? .75f : .42f : 0;
-            if (!isOut) foreach (int d in new[] { 1, -1 }) rig.Lights.Add(HLight.Point(pos + rot * new Vector3(0, -.12f, .72f * d), 1.15f, new Color(.16f, .55f, .28f) * scr)); if (alarm && !isOut) rig.Lights.Add(HLight.Point(pos + rot * new Vector3(0, .7f, 0), 2.8f, new Color(1.5f, .06f, .03f)));
-            if (s.Phase != Phase.Dive && s.Depth < 700) rig.Lights.Add(HLight.Point(pos + rot * new Vector3(0, 0, 1.5f), 2.2f, water * 7));
+            var rig = g.Rig; var L = rig.Lights; L.Clear(); int me = (int)who; bool isOut = s.C[me].Out; flash = Mathf.MoveTowards(flash, 0, dt * 1.9f); view.Air(s, rig, out var tone, out float bolt); var pos = Ball.position; var rot = Ball.rotation;
+            bool sick = s.Power < 15 || s.Foe != Foe.None && (s.Mode == Mode.Press || s.Mode == Mode.Grip); if (Random.value < dt * (sick ? 7 : .25f)) flicker = Random.Range(.05f, .6f); flicker = Mathf.MoveTowards(flicker, 1, dt * 3.5f);
+            if (flash > 0) L.Add(HLight.Point(pos + rot * new Vector3(0, .4f, 1.9f), 46, new Color(1.5f, 2.1f, 3.4f) * (flash * (Mathf.Repeat(Time.time * 17, 1) < .7f ? 1 : .3f)))); if (bolt > .02f) L.Add(HLight.Point(pos + new Vector3(18, 34, 30), 150, new Color(1.6f, 1.9f, 2.6f) * bolt));
+            if (s.LampLit) { var fw = rot * Quaternion.Euler(6, 0, 0) * Vector3.forward; L.Add(HLight.Spot(pos + fw * 1.75f + Vector3.up * .5f, fw, 46, 32, new Color(2.3f, 2.25f, 1.85f) * Mathf.Lerp(.35f, 1, flicker))); }
+            void Torch(int i) { if (!s.C[i].TorchLit) return; var f = ins[i].Look * Vector3.forward; L.Add(HLight.Spot(divers[i] + Vector3.up * .22f - f * .3f, f, 30, 30, new Color(1.7f, 1.75f, 1.6f))); } Torch(me);
+            if (s.FlareLit) L.Add(HLight.Point(view.FlareAt, 34, new Color(3.2f, 1.0f, .25f) * (Random.Range(.7f, 1.1f) * Mathf.Min(1, s.FlareLife)))); if (s.Foe == Foe.Angler && s.Mode != Mode.Leave) L.Add(HLight.Point(view.LureAt, 22, new Color(.7f, 1.5f, 1.25f) * (1 + .25f * Mathf.Sin(Time.time * 2.3f))));
+            if (s.CabinLit) L.Add(HLight.Point(rot * new Vector3(0, 1.12f, .05f) + pos, 3.0f, new Color(1.0f, .66f, .32f) * (1.55f * flicker))); for (int i = 0; i < 2; i++) if (s.C[i].Out && s.C[i].Welding) L.Add(HLight.Point(view.SparkAt[i], 6, new Color(1.6f, 1.9f, 2.6f) * Random.Range(.25f, 1.2f)));
+            view.ShipLights(s, L); float scr = s.Power > 0 ? s.CabinLit ? .75f : .42f : 0; if (alarm && !isOut) L.Add(HLight.Point(pos + rot * new Vector3(0, .7f, 0), 2.8f, new Color(1.5f, .06f, .03f))); if (!isOut) { int f = me == 0 ? 1 : -1; L.Add(HLight.Point(pos + rot * new Vector3(0, -.12f, .72f * f), 1.15f, new Color(.16f, .55f, .28f) * scr)); L.Add(HLight.Point(pos + rot * new Vector3(0, -.12f, -.72f * f), 1.15f, new Color(.16f, .55f, .28f) * scr)); }
+            Torch(1 - me); if (s.LampLit) { var bk = rot * new Vector3(0, -.12f, -1); L.Add(HLight.Spot(pos + bk * 1.8f, bk, 24, 62, new Color(1.5f, .10f, .05f))); } if (s.Phase == Phase.Descent) L.Add(HLight.Point(pos + rot * new Vector3(0, 0, 1.5f), 2.2f, tone * 5));
         }
-        public void Destroy() { if (Ball != null) Object.Destroy(Ball.gameObject); }
+        public void Destroy() { if (Ball != null) Object.Destroy(Ball.gameObject); if (fist != null) Object.Destroy(fist.gameObject); }
     }
 }

@@ -8,73 +8,91 @@ namespace HadalLine
     /// </summary>
     public static class Coach
     {
-        public static string Job(SiteKind k) => k switch { SiteKind.Specimen => "PHOTOGRAPH THE CREATURE", SiteKind.Core => "DRILL THE VENT", SiteKind.Relay => "RESTART THE OLD STATION", _ => "BRING BACK THE BLACK BOX" };
+        public static string Job(SiteKind k) => k switch { SiteKind.Specimen => "PHOTOGRAPH THE CREATURE", SiteKind.Core => "DRILL THE VENT", SiteKind.Relay => "RESTART THE OLD STATION", SiteKind.BlackBox => "BRING BACK THE BLACK BOX", _ => "GO DEEPER" };
+        public static string Name(Foe f) => f switch { Foe.Shark => "SHARK", Foe.Suit => "THE SUIT", Foe.Lamprey => "LAMPREYS", Foe.Squid => "SQUID", Foe.Listener => "LISTENER", Foe.Crab => "CRAB", Foe.Angler => "ANGLER", Foe.Passenger => "PASSENGER", Foe.Hands => "HANDS", _ => "YOUR OWN MIND" };
 
         /// <summary>Where something is, in the pilot's terms.</summary>
         public static string Side(SimState s, Vector3 at) { float a = Mathf.DeltaAngle(s.Yaw, Sim.Bearing(s.Pos, at)); return Mathf.Abs(a) < 40 ? "AHEAD" : Mathf.Abs(a) > 140 ? "BEHIND" : a > 0 ? "RIGHT" : "LEFT"; }
 
-        /// <summary>The headline: which job, or what phase of the dive.</summary>
+        /// <summary>The headline: which job, or what part of the dive.</summary>
         public static string Title(SimState s, WorldGen w)
         {
-            if (s.Phase == Phase.Descent) return "GOING DOWN"; if (s.Phase == Phase.Ascent) return "GOING HOME"; int j = w.Current(s);
-            return j < 0 ? "ALL JOBS DONE" : $"JOB {s.DoneCount + 1} OF 4: {Job(w.Sites[j].Kind)}";
+            switch (s.Phase)
+            {
+                case Phase.Lobby: return "ON THE CRANE"; case Phase.Descent: return s.Biome == 0 && s.PhaseTime < Sim.WinchTime ? "GOING DOWN" : "SINKING TO " + w.B.Name; case Phase.Bottom: return "THE BOTTOM";
+                default: int j = w.Current(s); return j < 0 ? "" : w.Sites[j].Kind == SiteKind.Drop ? "THE WAY DOWN IS OPEN" : $"JOB {s.DoneCount + 1} OF {SimState.JobsPerBiome}: {Job(w.Sites[j].Kind)}";
+            }
         }
 
-        /// <summary>The next step of the current job, for one seat.</summary>
+        /// <summary>The next step, for one seat.</summary>
         public static string Step(SimState s, WorldGen w, Role r, bool solo)
         {
-            bool pilot = r == Role.Pilot; if (s.Phase == Phase.Descent) return "TRY YOUR CONTROLS ON THE WAY";
-            if (s.Phase == Phase.Ascent) return pilot ? "THE SHARK FOLLOWS. SHOCK IT WHEN IT IS CLOSE" : "WATCH THE SONAR. CALL OUT THE SHARK"; int j = w.Current(s);
-            if (j < 0) return s.Out ? pilot ? "HOLD [R] TO REEL YOUR PARTNER IN" : "GET BACK INSIDE FIRST" : solo ? "HOLD [E] TO DROP THE WEIGHTS" : "BOTH HOLD [E] TO DROP THE WEIGHTS"; var k = w.Sites[j].Kind;
-            if (pilot && s.Out) return solo ? "YOUR DIVER IS OUTSIDE. [TAB] TO SWIM" : "HOLD STILL. [R] REELS YOUR PARTNER IN";
-            if (s.Out && !(s.AtSite && k == SiteKind.BlackBox)) return s.LeakTotal > 0 ? "WELD THE CRACK, THEN GO BACK INSIDE" : "GO BACK TO THE HATCH AND PRESS [E]";
-            if (!s.AtSite) return pilot ? "FOLLOW THE ARROW" : "WATCH THE SONAR WHILE YOUR PARTNER DRIVES";
+            bool pilot = r == Role.Pilot; var me = s.Of(r); var mate = s.C[1 - (int)r];
+            if (s.Phase == Phase.Lobby) { bool ok = (s.Ready >> (int)r & 1) == 1; return !solo && !s.Partner ? "WAITING FOR A PARTNER TO CLIMB IN" : ok ? "WAITING FOR YOUR PARTNER" : "PRESS [R] WHEN YOU ARE READY"; }
+            if (s.Phase == Phase.Descent) return s.Biome == 0 ? "TRY YOUR CONTROLS ON THE WAY" : "CATCH YOUR BREATH. LOOK AT EACH OTHER"; if (s.Phase == Phase.Bottom) return "LOOK DOWN"; int j = w.Current(s); if (j < 0) return ""; var k = w.Sites[j].Kind;
+            if (me.Out) return k == SiteKind.BlackBox && s.AtSite && s.LeakTotal == 0 ? "SWIM TO THE ORANGE BOX AND PRESS [E]" : s.LeakTotal > 0 ? "WELD THE CRACK, THEN GO BACK INSIDE" : "GO BACK TO THE HATCH AND PRESS [E]";
+            if (mate.Out) return solo ? "YOUR DIVER IS OUTSIDE. [TAB] TO SWIM" : pilot ? "HOLD STILL. [R] REELS YOUR PARTNER IN" : "KEEP WATCH. [R] REELS YOUR PARTNER IN";
+            if (!s.AtSite) return pilot ? k == SiteKind.Drop ? "FOLLOW THE ARROW TO THE HOLE" : "FOLLOW THE ARROW" : "HOLD [W] FOR SPEED. WATCH THE SONAR";
             switch (k)
             {
-                case SiteKind.Specimen: return pilot ? s.InFrame ? "GOOD. SAY 'PHOTO' TO YOUR PARTNER" : "TURN UNTIL IT IS IN YOUR WINDOW" : s.InFrame ? "PRESS [E] TO TAKE THE PHOTO" : "THE PILOT HAS TO FACE IT FIRST";
-                case SiteKind.Core: return s.DrillJam > 0 ? "DRILL JAMMED. WAIT" : pilot ? s.Vel.magnitude > 1.5f ? "STOP HERE" : "HOLD STILL. YOUR PARTNER DRILLS" : s.Vel.magnitude > 1.5f ? "THE PILOT HAS TO STOP FIRST" : s.DrillHeat > .78f ? "TOO HOT! LET GO!" : "HOLD [E] TO DRILL. LET GO WHEN IT GETS HOT";
-                case SiteKind.Relay: return pilot ? "TELL YOUR PARTNER THE CODE: " + w.Code : "ASK FOR THE CODE. TYPE IT WITH THE NUMBER KEYS";
-                default: return pilot ? "STOP HERE. YOUR PARTNER SWIMS OUT TO GET IT" : s.Out ? "SWIM TO THE ORANGE BOX AND PRESS [E]" : "HOLD [G] TO GO OUT AND GET IT";
+                case SiteKind.Drop: return solo ? "HOLD [E] TO GO DOWN" : "BOTH HOLD [E] TO GO DOWN";
+                case SiteKind.Specimen: return pilot ? s.InFrame ? "KEEP IT IN THE MIDDLE OF YOUR WINDOW" : "TURN UNTIL IT IS IN YOUR WINDOW" : s.InFrame ? "HOLD [E] TO EXPOSE THE PHOTO" : "THE PILOT HAS TO FACE IT FIRST";
+                case SiteKind.Core: return s.Jam > 0 ? "DRILL JAMMED. WAIT" : s.Vel.magnitude > 1.6f ? pilot ? "STOP HERE" : "THE PILOT HAS TO STOP FIRST" : solo ? s.Heat > .78f ? "TOO HOT! LET GO!" : "HOLD [E] TO DRILL. LET GO WHEN IT GETS HOT" : pilot ? "HOLD [E] TO COOL THE DRILL WHEN IT GETS HOT" : s.Heat > .78f ? "TOO HOT! LET GO!" : "HOLD [E] TO DRILL";
+                case SiteKind.Relay: return me.CodeOk ? $"YOUR HALF IS DONE. PARTNER TYPES {w.Code[1 - (int)r]}" : $"PARTNER TYPES {w.Code[1 - (int)r]}. ASK FOR YOURS, USE THE NUMBER KEYS";
+                default: return "HOLD [G] TO SWIM OUT AND GET IT. EITHER OF YOU";
             }
         }
 
         /// <summary>What is going wrong and how to survive it. Null when all is well. The most urgent thing wins.</summary>
         public static string Alert(SimState s, WorldGen w, Role r, bool solo)
         {
-            bool pilot = r == Role.Pilot, outside = !pilot && s.Out; if (s.Phase != Phase.Dive && s.Phase != Phase.Ascent) return null;
-            if (s.Out && s.DiverAir <= 0) return pilot ? "YOUR PARTNER IS OUT COLD! HOLD [R] TO REEL THEM IN!" : "NO AIR. ONLY THE PILOT CAN SAVE YOU";
-            if (s.Suit == SuitMode.Hold) return pilot ? "IT HAS YOUR PARTNER! HOLD [R]!" : "IT HAS YOU! HOLD [LMB] AND BURN IT!";
-            if (s.Suit == SuitMode.Cling) return pilot ? s.DriveLive ? "IT IS AT THE HATCH! DRIVE OR SPIN TO SHAKE IT OFF!" : "IT IS AT THE HATCH! PARTNER: HOLD [G]!" : "IT IS OPENING THE HATCH! HOLD [G] TO KEEP IT SHUT!";
-            if (s.Shark == SharkMode.Charge)
+            if (s.Phase != Phase.Dive) return null; bool pilot = r == Role.Pilot; int i = (int)r; var me = s.C[i]; var mate = s.C[1 - i]; bool outside = me.Out;
+            if (me.Panic > 0) return solo ? "YOU ARE PANICKING. BREATHE" : "YOU ARE PANICKING! ONLY A SLAP HELPS"; if (mate.Panic > 0 && !solo && !outside && !mate.Out) return "YOUR PARTNER PANICS! TURN ROUND AND SLAP THEM!";
+            if (outside && !me.Awake) return "NO AIR. ONLY YOUR PARTNER CAN SAVE YOU";
+            if (mate.Out && mate.Caught) return outside ? "SWIM TO YOUR PARTNER. HOLD [LMB] TO CUT THEM FREE!" : solo ? "YOUR DIVER IS CAUGHT. [TAB] AND HOLD [E]" : "YOUR PARTNER IS CAUGHT! HOLD [G], SWIM OUT, CUT THEM FREE!";
+            if (me.Caught) return "YOU ARE CAUGHT! " + (solo ? "HOLD [E] TO STRUGGLE FREE" : "CALL YOUR PARTNER. [E] TO STRUGGLE"); if (mate.Out && !mate.Awake) return outside ? "PARTNER OUT COLD! GET INSIDE AND HOLD [R]!" : "YOUR PARTNER IS OUT COLD! HOLD [R] TO REEL THEM IN!";
+            string f = FoeLine(s, pilot, i, outside, mate.Out, solo); if (f != null) return f;
+            if (outside && me.Air < 30) return "LOW AIR! GO BACK TO THE HATCH"; if (!outside && mate.Out && mate.Air < 25) return "PARTNER LOW ON AIR. HOLD [R] TO REEL THEM IN";
+            if (s.Snag > 0) return outside ? "FOLLOW THE MARKER. HOLD [LMB] TO CUT THE NET" : mate.Out ? null : "STUCK IN A NET! ONE OF YOU: HOLD [G] AND CUT IT";
+            if (!outside) for (int k = 0; k < 3; k++) if (s.IsBlown((Fuse)k)) return ((Fuse)k).ToString().ToUpperInvariant() + " FUSE BLOWN. LOOK LEFT AND CLICK IT";
+            if (s.LeakTotal > 0) return outside ? "FOLLOW THE MARKER. HOLD [LMB] CLOSE TO THE LEAK" : s.Water > 75 ? "NEARLY FULL! BOTH HOLD [Q] TO PUMP" : mate.Out ? "HOLD [Q] TO PUMP WHILE THEY WELD" : "LEAK! ONE OF YOU: HOLD [G], SWIM OUT, WELD IT";
+            if (s.Water > 22) return outside ? null : "HOLD [Q] TO PUMP THE WATER OUT"; if (me.Sanity < 30 && !outside && !mate.Out) return "YOU ARE LOSING IT. TURN ROUND, LOOK AT YOUR PARTNER"; if (s.WindHeat > .8f && !pilot) return "THE MOTOR IS TOO HOT! LET GO OF [W]"; if (s.Air < 15) return "THE BALL IS RUNNING OUT OF AIR. HURRY"; return null;
+        }
+
+        static string FoeLine(SimState s, bool pilot, int i, bool outside, bool mateOut, bool solo)
+        {
+            bool press = s.Mode == Mode.Press; if (s.Foe == Foe.None || s.Mode == Mode.Leave) return null;
+            switch (s.Foe)
             {
-                int m = Mathf.RoundToInt(s.SharkRange); bool near = m < Sim.ShockRange; if (outside) return $"SHARK {m} M! GET BEHIND THE BALL!";
-                if (pilot && s.IsBlown(Fuse.Shock)) return "SHARK! THE SHOCK FUSE IS BLOWN!"; if (pilot) return solo ? near ? $"SHARK {m} M - NOW! [SPACE]!" : $"SHARK {m} M - WAIT..." : "SHARK COMING! YOUR PARTNER SEES HOW FAR. [SPACE] UNDER 20 M!";
-                return near ? $"SHARK {m} M - TELL THE PILOT: NOW!" : $"SHARK {m} M - WAIT...";
+                case Foe.Shark:
+                    if (press)
+                    {
+                        int m = Mathf.RoundToInt(s.FoeRange); bool near = m < Sim.ShockRange; if (outside) return $"SHARK {m} M! GET BEHIND THE BALL!"; if (pilot && s.IsBlown(Fuse.Shock)) return "SHARK! THE SHOCK FUSE IS BLOWN! LOOK LEFT!";
+                        if (pilot) return solo ? near ? $"SHARK {m} M - NOW! [SPACE]!" : $"SHARK {m} M - WAIT..." : "SHARK COMING! PARTNER SEES HOW FAR. [SPACE] UNDER 20 M!"; return near ? $"SHARK {m} M - TELL THE PILOT: NOW!" : $"SHARK {m} M - WAIT...";
+                    }
+                    return outside ? "SHARK! GET BACK INSIDE!" : mateOut ? "SHARK! REEL YOUR PARTNER IN: HOLD [R]" : pilot ? "SHARK CIRCLING. READY TO SHOCK [SPACE]" : "SHARK CIRCLING. CALL OUT ITS DISTANCE";
+                case Foe.Suit:
+                    if (s.Mode == Mode.Grip) return s.FoeN == i ? "IT HAS YOU! HOLD [LMB] AND BURN IT!" : outside ? "IT HAS YOUR PARTNER! BURN IT!" : "IT HAS YOUR PARTNER! HOLD [R]!"; if (press) return outside ? "IT IS AT THE HATCH!" : pilot ? "IT IS OPENING THE HATCH! DRIVE OR SPIN! PARTNER HOLDS [G]!" : "IT IS OPENING THE HATCH! HOLD [G] TO KEEP IT SHUT!";
+                    if (outside) return s.FoeLit ? "KEEP YOUR TORCH ON IT" : "SOMETHING WALKS TOWARDS YOU. SHINE YOUR TORCH ON IT!"; if (s.FoeLit) return "IT CANNOT MOVE IN THE LIGHT. KEEP IT THERE"; string at = Side(s, s.FoePos); return pilot ? $"SOMETHING WALKS UP FROM {(at == "LEFT" || at == "RIGHT" ? "THE " + at : at)}. TURN YOUR LAMP ON IT!" : $"SOMETHING IS WALKING TO US - {at}. {(at == "BEHIND" ? "[SPACE] FLARE!" : "TELL THE PILOT")}";
+                case Foe.Lamprey: if (!press) return "SOMETHING IS SWIMMING AT THE WINDOWS"; return outside ? "THEY ARE ON THE GLASS!" : (s.FoeN >> (i * 6) & 0x3F) != 0 ? "LAMPREYS! LOOK AT EACH MOUTH AND PUNCH IT [LMB]!" : "YOUR WINDOW IS CLEAR. HURRY YOUR PARTNER UP";
+                case Foe.Squid:
+                {
+                    string head = s.Mode == Mode.Grip ? "THE SQUID HAS US! " : press ? "IT IS LOOKING IN! " : "GIANT SQUID! "; if (outside ? s.C[i].TorchLit : pilot ? s.LampLit : s.CabinLit) return head + "[F] LIGHTS OFF!";
+                    if (s.AnyLight) return head + "TELL YOUR PARTNER: LIGHTS OFF!"; return pilot ? head + "STAY DARK. TOUCH NOTHING" : head + "STAY DARK. WAIT";
+                }
+                case Foe.Listener: if (!press) return "IT IS BLIND, BUT IT HEARS. GET READY TO BE QUIET"; return s.FlareLit ? "IT HEARS THE FLARE. STAY QUIET" : s.FoeLit ? "IT HEARS YOU! STOP EVERYTHING! DO NOT TALK!" : pilot || outside || s.FlareCd > 0 ? "QUIET. TOUCH NOTHING. DO NOT TALK" : "QUIET. OR [SPACE] FLARE TO DRAW IT AWAY";
+                case Foe.Crab: return !press ? "SOMETHING HEAVY LANDS ON THE ROOF" : outside ? "IT IS ON THE BALL! KEEP AWAY FROM IT!" : solo || mateOut ? "CRAB! HOLD [X] TO SCALD IT!" : "CRAB! BOTH HOLD [X] TOGETHER TO SCALD IT!";
+                case Foe.Angler: if (outside) return "THAT LIGHT IS NOT YOUR FRIEND"; if (press) return pilot ? "THAT IS NOT OUR GOAL! TURN AWAY FROM THE LIGHT!" : "IT IS CLOSE! TELL THE PILOT: DRIVE AWAY!"; return pilot && !solo ? "THE ARROW FLICKERS. ASK YOUR PARTNER WHAT IS AHEAD" : "THE ARROW IS LYING! A LURE - " + Side(s, s.FoePos) + ". DRIVE AWAY!";
+                case Foe.Passenger: return !press ? "HOW MANY PEOPLE ARE BREATHING?" : solo ? "SOMEONE ELSE IS IN HERE. TURN ROUND AND STARE!" : s.FoeLit ? "KEEP LOOKING AT EACH OTHER" : "SOMEONE ELSE IS IN HERE! BOTH TURN ROUND, LOOK AT EACH OTHER!";
+                default: if (!press) return "THE SEA FLOOR IS MOVING"; if (outside) return "BURN THE HANDS UNDER THE BALL! HOLD [LMB]!"; return mateOut ? pilot ? "HOLD [SHIFT] TO PULL UP WHILE THEY BURN!" : "HOLD [X] TO PUSH UP WHILE THEY BURN!" : "HANDS HOLD US! ONE GOES OUT [G] AND BURNS THEM!";
             }
-            if (s.Squid == SquidMode.Watch || s.Squid == SquidMode.Grab || s.Squid == SquidMode.Approach)
-            {
-                string head = s.Squid == SquidMode.Grab ? "THE SQUID HAS US! " : s.Squid == SquidMode.Watch ? "IT IS LOOKING IN! " : "GIANT SQUID! ";
-                if (pilot && s.LampLit) return head + (solo ? "[F] LIGHTS OFF!" : "[F] LAMP OFF!"); if (!pilot && !s.Out && s.CabinLit) return head + (solo ? "[F] LIGHTS OFF!" : "[F] CABIN LIGHT OFF!"); if (outside && s.TorchLit) return head + "[F] TORCH OFF!";
-                if (s.AnyLight) return head + "TELL YOUR PARTNER: LIGHTS OFF!"; return pilot ? head + "STAY DARK. TOUCH NOTHING" : head + "STAY DARK. WAIT";
-            }
-            if (s.Shark == SharkMode.Circle || s.Shark == SharkMode.Turn) return outside ? "SHARK! GET BACK INSIDE!" : pilot ? s.Out ? "SHARK! REEL YOUR PARTNER IN: HOLD [R]" : "SHARK CIRCLING. READY TO SHOCK [SPACE]" : "SHARK CIRCLING. CALL OUT ITS DISTANCE";
-            if (s.Suit == SuitMode.Walk)
-            {
-                if (outside) return s.SuitLit ? "KEEP YOUR TORCH ON IT" : "SOMETHING WALKS TOWARDS YOU. SHINE YOUR TORCH ON IT!"; string at = Side(s, s.SuitPos);
-                return s.SuitLit ? "IT CANNOT MOVE IN THE LIGHT. KEEP IT THERE" : pilot ? $"SOMETHING WALKS UP FROM {(at == "LEFT" || at == "RIGHT" ? "THE " + at : at)}. TURN YOUR LAMP ON IT!" : $"SOMETHING IS WALKING TO US - {at}. TELL THE PILOT";
-            }
-            if (outside && s.DiverAir < 30) return "LOW AIR! GO BACK TO THE HATCH"; if (pilot && s.Out && s.DiverAir < 25) return "PARTNER LOW ON AIR. HOLD [R] TO REEL THEM IN";
-            if (s.Pos.y < -40 && s.Phase == Phase.Dive) return "TOO DEEP! THE HULL IS GIVING WAY. GO UP";
-            for (int i = 0; i < 3; i++) if (s.IsBlown((Fuse)i)) { string n = ((Fuse)i).ToString().ToUpperInvariant(); return pilot ? n + " IS DEAD. ASK YOUR PARTNER FOR A FUSE" : s.Out ? null : n + " FUSE BLOWN. LOOK LEFT AND CLICK IT"; }
-            if (s.LeakTotal > 0 && s.Phase == Phase.Dive) return outside ? "FOLLOW THE MARKER. HOLD [LMB] CLOSE TO THE LEAK" : pilot ? s.Out ? null : "WE ARE LEAKING. STOP SO YOUR PARTNER CAN GO OUT" : s.Water > 80 ? "NEARLY FULL! HOLD [Q] TO PUMP, THEN GO OUT AND WELD" : "LEAK! HOLD [G], SWIM OUT AND WELD IT";
-            if (s.Water > 25) return pilot ? null : outside ? null : "HOLD [Q] TO PUMP THE WATER OUT"; if (s.Air < 15) return "THE BALL IS RUNNING OUT OF AIR. HURRY"; return null;
         }
 
         /// <summary>The keys that do something for you right now.</summary>
-        public static string Keys(SimState s, WorldGen w, Role r)
+        public static string Keys(SimState s, Role r)
         {
-            if (r == Role.Pilot) return "[WASD] DRIVE   [SHIFT/CTRL] UP/DOWN   [F] LAMP   [SPACE] SHOCK" + (s.Out ? "   [R] REEL IN" : "");
-            return s.Out ? "[WASD] SWIM  [SHIFT/CTRL] UP/DOWN  [LMB] WELD  [F] TORCH  [E] GRAB / GO IN" : "[G] HATCH   [Q] PUMP   [E] TOOL   [F] CABIN LIGHT   [RMB] LEAN CLOSER";
+            if (s.Phase == Phase.Lobby) return "[R] READY   [TAB] SWAP SEATS   [V] TALK   [T] TYPE   TURN ROUND TO SEE YOUR PARTNER"; if (s.Of(r).Out) return "[WASD] SWIM  [SHIFT/CTRL] UP/DOWN  [LMB] TORCH TOOL  [F] LIGHT  [E] GRAB / GO IN";
+            string all = "  [Q] PUMP  [G] HATCH  [X] STEAM" + (s.C[1 - (int)r].Out ? "  [R] REEL IN" : ""); return (r == Role.Pilot ? "[WASD] DRIVE  [SHIFT/CTRL] UP/DOWN  [F] LAMP  [SPACE] SHOCK" : "[W] MOTOR  [E] TOOL  [F] LIGHT  [SPACE] FLARE  [RMB] LEAN") + all;
         }
     }
 }

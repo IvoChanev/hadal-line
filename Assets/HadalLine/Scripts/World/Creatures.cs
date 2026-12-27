@@ -24,7 +24,6 @@ namespace HadalLine
             }
             m.vertices = v; m.normals = n;
         }
-        /// <summary>A line with some belly in it.</summary>
         /// <summary>A slack line from a to b that lies over the ball instead of cutting through it.</summary>
         public void Hang(Vector3 a, Vector3 b, float sag, Vector3 c, float rad) { Vector3 da = (a - c).normalized, db = (b - c).normalized; for (int i = 0; i < P.Length; i++) { float t = i / (P.Length - 1f); P[i] = Vector3.Lerp(a, b, t) + Vector3.down * (Mathf.Sin(t * Mathf.PI) * sag) + new Vector3(Mathf.Sin(Time.time * .7f + t * 5), 0, Mathf.Cos(Time.time * .6f + t * 4)) * (.14f * Mathf.Sin(t * Mathf.PI)); float r = (P[i] - c).magnitude; P[i] = Vector3.Lerp(P[i], c + Vector3.Slerp(da, db, t) * Mathf.Max(rad, r), Mathf.Clamp01((rad + .5f - r) * 2.5f)); } Apply(); }
     }
@@ -121,9 +120,9 @@ namespace HadalLine
     {
         public readonly Transform Root; readonly Transform[] limb = new Transform[4]; readonly Transform head; float phase; readonly bool old; public readonly Transform Glove;
 
-        public SuitBody(Transform parent, bool derelict)
+        public SuitBody(Transform parent, bool derelict, Color? cloth_ = null)
         {
-            old = derelict; Root = Kit.Go(derelict ? "The suit" : "Diver", parent).transform; var cloth = Kit.Mat("canvas", .01f, true); var metal = derelict ? Kit.Mat("brass", .015f, true) : Kit.Mat("metal", .05f, true); Color tc = derelict ? new Color(.62f, .60f, .5f) : new Color(2.1f, 1.45f, .45f), mc = derelict ? new Color(.9f, .85f, .75f) : new Color(3.0f, 2.9f, 2.6f);
+            old = derelict; Root = Kit.Go(derelict ? "The suit" : "Diver", parent).transform; var cloth = Kit.Mat("canvas", .01f, true); var metal = derelict ? Kit.Mat("brass", .015f, true) : Kit.Mat("metal", .05f, true); Color tc = derelict ? new Color(.62f, .60f, .5f) : cloth_ ?? new Color(2.1f, 1.45f, .45f), mc = derelict ? new Color(.9f, .85f, .75f) : new Color(3.0f, 2.9f, 2.6f);
             var k = new MeshKit().Col(tc); k.Tube(new Vector3(0, -.42f, 0), new Vector3(0, .02f, 0), .27f, .33f, 10, true, false, 2); k.Tube(new Vector3(0, .02f, 0), new Vector3(0, .34f, 0), .33f, .26f, 10, false, false, 2); Kit.Go("body", Root, k.Build(), cloth);
             k = new MeshKit().Col(mc); k.Ball(new Vector3(0, .32f, .02f), new Vector3(.40f, .15f, .33f), 12, 6); k.Tube(new Vector3(0, .36f, 0), new Vector3(0, .5f, 0), .22f, .22f, 12, false); foreach (float x in new[] { -.13f, .13f }) k.Box(new Vector3(x, .08f, .33f), new Vector3(.17f, .22f, .08f)); k.Tube(new Vector3(0, -.40f, 0), new Vector3(0, -.33f, 0), .30f, .30f, 10); k.Box(new Vector3(0, .05f, -.36f), new Vector3(.36f, .46f, .16f)); Kit.Go("corselet", Root, k.Build(), metal);
             head = Kit.Go("helmet", Root, null, null, new Vector3(0, .66f, 0)).transform; k = new MeshKit().Col(mc); k.Ball(Vector3.zero, new Vector3(.285f, .30f, .285f), 14, 10); void Port(Vector3 d, float r) { d.Normalize(); k.Tube(d * .23f, d * .335f, r * 1.22f, r * 1.22f, 12, false); k.Tube(d * .23f, d * .335f, r, r, 12, false, true); k.Tube(d * .325f, d * .338f, r * 1.24f, r * 1.24f, 12, false); }

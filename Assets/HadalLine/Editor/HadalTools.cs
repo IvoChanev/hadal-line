@@ -57,22 +57,22 @@ namespace HadalLine.EditorTools
         [MenuItem("Hadal Line/Simulate Dives (balance check)")]
         public static void Simulate()
         {
-            int per = 60; var sb = new StringBuilder("HADAL_SIM\n");
+            int per = 40; var sb = new StringBuilder("HADAL_SIM\n");
             foreach (var cfg in new[] { (.6f, 1f, "first/good"), (1f, 1f, "normal/good"), (1.35f, 1f, "brutal/good"), (.6f, .5f, "first/slow"), (1f, .5f, "normal/slow") })
             {
                 var res = new string[per]; var time = new float[per]; var hull = new float[per]; var tally = new int[per][];
                 Parallel.For(0, per, i =>
                 {
-                    var sim = new Sim(1000 + i, cfg.Item1); var bots = new Bots(sim, cfg.Item2); var ev = new int[64];
+                    var sim = new Sim(1000 + i, cfg.Item1); sim.S.Partner = true; var bots = new Bots(sim, cfg.Item2); var ev = new int[64];
                     for (int k = 0; k < 50 * 60 * 40 && sim.S.Phase != Phase.Ended; k++)
                     {
-                        sim.P = bots.Pilot(Sim.Dt); sim.O = bots.Engineer(Sim.Dt); sim.Step();
+                        sim.In[0] = bots.Think(0, Sim.Dt); sim.In[1] = bots.Think(1, Sim.Dt); sim.Step();
                         foreach (var e in sim.Events) ev[(int)e.Type]++; sim.Events.Clear();
                     }
-                    res[i] = sim.S.End + (sim.S.Phase != Phase.Ended ? "TIMEOUT@" + sim.S.DoneCount : ""); time[i] = sim.S.Time; hull[i] = sim.S.Hull; tally[i] = ev;
+                    res[i] = sim.S.End + (sim.S.Phase != Phase.Ended ? "TIMEOUT@" + sim.S.Biome : ""); time[i] = sim.S.Time; hull[i] = sim.S.Hull; tally[i] = ev;
                 });
                 sb.AppendLine($"{cfg.Item3}: " + string.Join(", ", res.GroupBy(r => r).OrderByDescending(g => g.Count()).Select(g => g.Key + "=" + g.Count())) + $" | avg {time.Average() / 60f:0.0} min (max {time.Max() / 60f:0.0}), hull left {hull.Average():0}");
-                var show = new[] { Ev.Collide, Ev.LeakBurst, Ev.LeakSealed, Ev.HatchOpen, Ev.DiverHurt, Ev.DiverDown, Ev.SharkSeen, Ev.SharkCharge, Ev.SharkHurt, Ev.SharkBite, Ev.SquidSeen, Ev.SquidGrab, Ev.SuitSeen, Ev.SuitCling, Ev.SuitIn, Ev.SuitGrab, Ev.FuseBlown, Ev.DrillJam, Ev.Wrong };
+                var show = new[] { Ev.Collide, Ev.LeakBurst, Ev.LeakSealed, Ev.HatchOpen, Ev.Caught, Ev.Snagged, Ev.CrewHurt, Ev.CrewDown, Ev.FoeSeen, Ev.FoeLeave, Ev.Scare, Ev.Panic, Ev.FuseBlown, Ev.DrillJam, Ev.Wrong };
                 sb.AppendLine("   per dive: " + string.Join(" ", show.Select(e => $"{e}:{tally.Average(t => t[(int)e]):0.0}")));
             }
             Debug.Log(sb.ToString());

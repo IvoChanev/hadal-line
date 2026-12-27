@@ -4,7 +4,7 @@ using System.IO;
 
 namespace HadalLine
 {
-    public enum Msg : byte { Hello, Full, Lobby, Start, State, Event, Pilot, Engineer, Command, Voice, ToLobby, Beat }
+    public enum Msg : byte { Hello, Full, Lobby, Start, State, Event, Input, Command, Voice, Beat }
 
     /// <summary>
     /// The line between the two players. RelayLink goes through a room code and works from anywhere,
@@ -12,7 +12,7 @@ namespace HadalLine
     /// </summary>
     public abstract class Link : IDisposable
     {
-        public const int Version = 3; // both players must match
+        public const int Version = 4; // both players must match
         public struct Packet { public Msg Type; public byte[] Data; }
 
         public readonly ConcurrentQueue<Packet> Inbox = new ConcurrentQueue<Packet>(); public readonly bool IsHost;
