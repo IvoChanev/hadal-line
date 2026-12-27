@@ -9,7 +9,7 @@ namespace HadalLine
     /// <summary>Entry point: menus, lobby, network glue, and the loop that ties simulation, seats, sound and picture together.</summary>
     public sealed class Game : MonoBehaviour
     {
-        enum Screen_ { Menu, HowTo, Settings, Join, Lobby, Play, Report }
+        enum Screen_ { Menu, HowTo, Settings, Room, Join, Lobby, Play, Report }
         public struct Line { public string Show; public bool Mine; public float At; }
 
         public Ps1Rig Rig { get; private set; } public AudioDirector Audio { get; private set; } public SimState S { get; private set; } = new SimState(); public WorldGen World { get; private set; } public Sim HostSim { get; private set; }
@@ -17,7 +17,7 @@ namespace HadalLine
         readonly List<Line>[] telex = { new List<Line>(), new List<Line>() }; public List<Line> Telex => telex[(int)ActiveRole]; public bool LineLit => S.Phase != Phase.Ended && (voice.Receiving && ActiveRole == Role.Pilot || Time.time < lineUntil); float lineUntil;
         public float Breath => pilot?.Breath ?? 0; public int OperatorFocus => oper?.Focus ?? -1; public float Dial => oper?.Dial ?? 0; public bool OperatorDead => S.End == EndReason.OperatorTaken; public PilotSeat Pilot => pilot; public OperatorSeat Oper => oper;
 
-        Screen_ screen = Screen_.Menu; NetLink net, finder; Voice voice; WorldView view; WorldGen menuGen; WorldView menuView; PilotSeat pilot; OperatorSeat oper; Role hostRole = Role.Pilot; int difficulty = 1; int seed; string address = "", notice = ""; bool paused, typing, card; string draft = "";
+        Screen_ screen = Screen_.Menu; Link net; NetLink finder; Voice voice; WorldView view; WorldGen menuGen; WorldView menuView; PilotSeat pilot; OperatorSeat oper; Role hostRole = Role.Pilot; int difficulty = 1; int seed; string address = "", roomCode = "", notice = ""; bool paused, typing, card; string draft = "";
         float acc, sendCd, beatCd, sinceState, fade = 1, glitch, white, endTime; Vector3 vPos; float vYaw, vPitch, vRoll; readonly List<Line> subs = new List<Line>(); Bots bots; DevHarness dev;
         static readonly float[] hardness = { .75f, 1f, 1.3f }; static readonly string[] contracts = { "SHALLOW NERVES", "STANDARD CONTRACT", "NO SURVIVORS" };
         static readonly Color32 Amber = new Color32(255, 186, 84, 255), Dim = new Color32(132, 120, 92, 255), Red = new Color32(230, 60, 44, 255), White = new Color32(222, 220, 204, 255), Black = new Color32(0, 0, 0, 255);
@@ -26,7 +26,8 @@ namespace HadalLine
         {
             culture = System.Globalization.CultureInfo.CurrentCulture; System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture; // 0.5, never 0,5
             Application.runInBackground = true; QualitySettings.vSyncCount = 1; Sensitivity = PlayerPrefs.GetFloat("hadal.sens", 1); Volume = PlayerPrefs.GetFloat("hadal.vol", .8f); VoiceOn = PlayerPrefs.GetInt("hadal.voice", 1) == 1; address = PlayerPrefs.GetString("hadal.addr", "");
-            Rig = new Ps1Rig(transform); Audio = new AudioDirector(this); var v = new GameObject("Voice", typeof(AudioSource)); v.transform.SetParent(transform, false); voice = v.AddComponent<Voice>(); dev = DevHarness.FromArgs(this); if (dev == null) OpenMenu(); else dev.Begin();
+            dev = DevHarness.FromArgs(this); AudioListener.volume = dev != null ? 0 : Volume; // automated tests are always silent
+            Rig = new Ps1Rig(transform); Audio = new AudioDirector(this); var v = new GameObject("Voice", typeof(AudioSource)); v.transform.SetParent(transform, false); voice = v.AddComponent<Voice>(); if (dev == null) OpenMenu(); else dev.Begin();
         }
         System.Globalization.CultureInfo culture;
         void OnDestroy() { if (culture != null) System.Globalization.CultureInfo.CurrentCulture = culture; net?.Dispose(); finder?.Dispose(); Inp.Unhook(); }
@@ -39,6 +40,9 @@ namespace HadalLine
             if (menuView == null) { menuGen = new WorldGen(1977); menuView = new WorldView(transform, menuGen); }
         }
         public void HostLobby(Role role) { hostRole = role; net?.Dispose(); net = NetLink.Host(dev != null); if (net.Error != null) { notice = net.Error; net.Dispose(); net = null; screen = Screen_.Menu; return; } notice = ""; screen = Screen_.Lobby; }
+        public void HostRoom(Role role) { hostRole = role; net?.Dispose(); PeerReady = false; net = RelayLink.Host(); notice = ""; screen = Screen_.Lobby; }
+        public void JoinRoom(string code) { roomCode = RelayLink.CleanCode(code); screen = Screen_.Room; PeerReady = false; if (roomCode.Length < 6) { notice = "A ROOM CODE HAS AT LEAST 6 CHARACTERS"; return; } net?.Dispose(); net = RelayLink.Join(roomCode); notice = ""; }
+        public string RoomCode => net?.Code; public string LinkError => net?.Error ?? notice; bool Dialling => screen == Screen_.Join || screen == Screen_.Room;
         public void JoinHost(string a) { address = a.Trim(); if (dev == null) PlayerPrefs.SetString("hadal.addr", address); net?.Dispose(); net = NetLink.Join(address); notice = "DIALLING " + address.ToUpperInvariant() + " ..."; }
         public void StartSolo(int sd, int diff) { Solo = true; hostRole = Role.Pilot; difficulty = diff; BeginDive(sd, Role.Pilot, true); }
         public void StartAsHost(int sd) { seed = sd; net.Send(Msg.Start, w => { w.Write(seed); w.Write((byte)difficulty); w.Write((byte)hostRole); }); BeginDive(seed, hostRole, true); }
@@ -66,21 +70,22 @@ namespace HadalLine
 
         void Pump()
         {
-            if (net == null) return; if ((beatCd -= Time.unscaledDeltaTime) < 0) { beatCd = 1; net.Send(Msg.Beat); }
-            if (net.IsHost && !net.Connected) PeerReady = false; if (net.Connected && net.SilentFor > 12) net.Kick();
+            if (net == null) return; net.Tick(); if ((beatCd -= Time.unscaledDeltaTime) < 0) { beatCd = 1; net.Send(Msg.Beat); }
+            if (net.IsHost && !net.Connected) PeerReady = false; if (net.Connected && net.SilentFor > 20) net.Kick();
             for (int n = 0; n < 400 && net != null && net.Inbox.TryDequeue(out var p); n++) { try { Handle(p); } catch (Exception e) when (e is IOException || e is ArgumentException || e is FormatException) { Debug.LogWarning("Dropped a malformed packet: " + p.Type); } }
             if (net == null) return;
-            if (!net.IsHost && screen == Screen_.Join) { if (net.Error != null) { notice = net.Error.ToUpperInvariant(); net.Dispose(); net = null; } else if (net.Connected && !PeerReady) { PeerReady = true; net.Send(Msg.Hello, w => w.Write(NetLink.Version)); } return; }
+            if (net.IsHost && net.Error != null && !net.Connected) { string why = net.Error; OpenMenu(); PeerReady = false; notice = why; return; }
+            if (!net.IsHost && Dialling) { if (net.Error != null) { notice = net.Error.ToUpperInvariant(); net.Dispose(); net = null; } else if (net.Connected && !PeerReady) { PeerReady = true; net.Send(Msg.Hello, w => w.Write(Link.Version)); } return; }
             if (!net.Connected && (screen == Screen_.Play || screen == Screen_.Report || screen == Screen_.Lobby && !net.IsHost)) { bool over = screen == Screen_.Report; if (over && net.IsHost) return; OpenMenu(); PeerReady = false; notice = "THE LINE WENT DEAD. YOUR PARTNER IS GONE."; }
         }
 
-        void Handle(NetLink.Packet p)
+        void Handle(Link.Packet p)
         {
             using (var r = new BinaryReader(new MemoryStream(p.Data)))
             {
                 if (net.IsHost) switch (p.Type)
                 {
-                    case Msg.Hello: if (r.ReadInt32() != NetLink.Version) { net.Send(Msg.Full); net.Kick(); notice = "PARTNER HAS A DIFFERENT GAME VERSION"; return; } PeerReady = true; Audio.One("done", .5f); SendLobby(); break;
+                    case Msg.Hello: if (r.ReadInt32() != Link.Version) { net.Send(Msg.Full); net.Kick(); notice = "PARTNER HAS A DIFFERENT GAME VERSION"; return; } PeerReady = true; Audio.One("done", .5f); SendLobby(); break;
                     case Msg.Pilot: if (HostSim != null && hostRole != Role.Pilot) HostSim.P = LastPilotInput = PilotInput.Read(r); break;
                     case Msg.Operator: if (HostSim != null && hostRole != Role.Operator) HostSim.O = LastOperatorInput = OperatorInput.Read(r); break;
                     case Msg.Command: { var c = (Cmd)r.ReadByte(); int a = r.ReadInt32(); float x = r.ReadSingle(), z = r.ReadSingle(); string t = r.ReadString(); HostSim?.Command(hostRole == Role.Pilot ? Role.Operator : Role.Pilot, c, a, x, z, t); break; }
@@ -88,8 +93,8 @@ namespace HadalLine
                 }
                 else switch (p.Type)
                 {
-                    case Msg.Full: notice = "THAT LINE IS TAKEN, OR RUNS ANOTHER VERSION"; net.Dispose(); net = null; PeerReady = false; screen = Screen_.Join; break;
-                    case Msg.Lobby: hostRole = (Role)r.ReadByte(); difficulty = Mathf.Clamp(r.ReadByte(), 0, 2); if (screen == Screen_.Join) screen = Screen_.Lobby; break;
+                    case Msg.Full: notice = "THAT LINE IS TAKEN, OR RUNS ANOTHER VERSION"; net.Dispose(); net = null; PeerReady = false; if (!Dialling) screen = Screen_.Room; break;
+                    case Msg.Lobby: hostRole = (Role)r.ReadByte(); difficulty = Mathf.Clamp(r.ReadByte(), 0, 2); if (Dialling) screen = Screen_.Lobby; break;
                     case Msg.Start: { int sd = r.ReadInt32(); difficulty = Mathf.Clamp(r.ReadByte(), 0, 2); hostRole = (Role)r.ReadByte(); BeginDive(sd, hostRole == Role.Pilot ? Role.Operator : Role.Pilot, false); break; }
                     case Msg.State: if (screen == Screen_.Play || screen == Screen_.Report) { S.Sync(new Wire(r)); LastPilotInputFrom(r); sinceState = 0; } break;
                     case Msg.Event: if (screen == Screen_.Play || screen == Screen_.Report) OnEvent(GameEvent.Read(r)); break;
@@ -132,7 +137,7 @@ namespace HadalLine
 
         void Update()
         {
-            Inp.Hook(); float dt = Mathf.Min(Time.deltaTime, .1f); AudioListener.volume = Volume; Rig.Resize(); Rig.Hud.Clear(PixelScreen.Clear0); dev?.Tick(); Pump();
+            Inp.Hook(); float dt = Mathf.Min(Time.deltaTime, .1f); AudioListener.volume = dev != null ? 0 : Volume; Rig.Resize(); Rig.Hud.Clear(PixelScreen.Clear0); dev?.Tick(); Pump();
             if (screen == Screen_.Play || screen == Screen_.Report) Play(dt); else { MenuBackdrop(dt); Audio.Menu(); DrawMenus(); }
             bool free = screen != Screen_.Play || paused; if (!Application.isBatchMode) { Cursor.lockState = free ? CursorLockMode.None : CursorLockMode.Locked; Cursor.visible = free; }
             Inp.Typed = "";
@@ -217,21 +222,28 @@ namespace HadalLine
             switch (screen)
             {
                 case Screen_.Menu:
-                    h.Shade(c - 118, 24, 236, 218, Black, .5f); h.TextC(c, 34, "HADAL LINE", White, 3); h.TextC(c, 62, "ONE SINKS. ONE LISTENS.", Dim); int y = 88; if (Button(h, c, y, "HOST A DIVE")) HostLobby(hostRole); y += 18; if (Button(h, c, y, "JOIN A DIVE")) { screen = Screen_.Join; notice = ""; PeerReady = false; finder?.Dispose(); finder = NetLink.Listen(); } y += 18; if (Button(h, c, y, "SOLO (BOTH SEATS)")) { StartSolo(UnityEngine.Random.Range(1, 1 << 30), difficulty); return; } y += 18; if (Button(h, c, y, "HOW TO PLAY")) screen = Screen_.HowTo; y += 18; if (Button(h, c, y, "SETTINGS")) screen = Screen_.Settings; y += 18; if (Button(h, c, y, "QUIT")) Application.Quit(); h.TextC(c, 222, notice, Red); break;
+                    h.Shade(c - 118, 24, 236, 218, Black, .5f); h.TextC(c, 34, "HADAL LINE", White, 3); h.TextC(c, 62, "ONE SINKS. ONE LISTENS.", Dim); int y = 88; if (Button(h, c, y, "HOST A ROOM")) HostRoom(hostRole); y += 18; if (Button(h, c, y, "JOIN WITH A CODE")) { screen = Screen_.Room; notice = ""; roomCode = ""; PeerReady = false; } y += 18; if (Button(h, c, y, "SOLO (BOTH SEATS)")) { StartSolo(UnityEngine.Random.Range(1, 1 << 30), difficulty); return; } y += 18; if (Button(h, c, y, "HOW TO PLAY")) screen = Screen_.HowTo; y += 18; if (Button(h, c, y, "SETTINGS")) screen = Screen_.Settings; y += 18; if (Button(h, c, y, "SAME NETWORK (NO INTERNET)")) { screen = Screen_.Join; notice = ""; PeerReady = false; } y += 18; if (Button(h, c, y, "QUIT")) Application.Quit(); h.TextC(c, 222, notice, Red); h.TextR(h.W - 5, h.H - 10, "V" + Application.version, Dim); break;
                 case Screen_.HowTo:
                     h.Shade(20, 10, h.W - 40, 250, Black, .8f); h.TextC(c, 18, "HOW TO PLAY", Amber, 2); string[] txt = { "TWO PEOPLE, TWO SCREENS. DO NOT LOOK AT EACH OTHER'S.", "THE PILOT SITS IN A STEEL BALL 3800 METRES DOWN. ONE SMALL WINDOW, A COMPASS, NO MAP. WHATEVER BREAKS, THE PILOT FIXES.", "THE OPERATOR SITS TOPSIDE WITH THE CHART, THE HYDROPHONE, THE WINCH AND THE CODEX, AND CANNOT SEE ANYTHING THE PILOT SEES.", "FOUR ORDERS EACH DIVE. EVERY ONE NEEDS BOTH OF YOU. THEN DROP THE BALLAST AND SURVIVE THE WAY UP.", "ONE THING DOWN THERE HUNTS BY SOUND. OTHERS ONLY MOVE IN THE DARK. YOU CANNOT BE QUIET AND KEEP THE LIGHTS ON AND KEEP BREATHING ALL AT ONCE.", "AND NOT EVERY VOICE ON THE LINE BELONGS TO YOUR PARTNER." }; int ty = 42; foreach (var s in txt) ty = h.Wrap(34, ty, (h.W - 68) / 6, s, White, 10) + 5; if (Button(h, c, 244, "BACK")) screen = Screen_.Menu; break;
                 case Screen_.Settings: h.Shade(c - 118, 50, 236, 170, Black, .7f); h.TextC(c, 62, "SETTINGS", Amber, 2); Options(h, 96); h.TextC(c, 158, "HOLD [V] TO TALK. RECENT SPEECH STAYS IN", Dim); h.TextC(c, 168, "MEMORY FOR ONE DIVE. THINGS MAY REPEAT IT.", Dim); if (Button(h, c, 198, "BACK")) screen = Screen_.Menu; break;
+                case Screen_.Room:
+                    bool calling = net != null; if (!calling) { roomCode = RelayLink.CleanCode(roomCode + Inp.Typed); if (Inp.RawDown(Key.Backspace) && roomCode.Length > 0) roomCode = roomCode.Substring(0, roomCode.Length - 1); if (Inp.PasteDown) roomCode = RelayLink.CleanCode(GUIUtility.systemCopyBuffer); }
+                    h.Shade(c - 140, 40, 280, 190, Black, .7f); h.TextC(c, 52, "JOIN WITH A CODE", Amber, 2); h.TextC(c, 80, "TYPE OR PASTE YOUR PARTNER'S ROOM CODE", Dim); h.Box(c - 90, 92, 180, 27, Dim); h.TextC(c, 99, roomCode + (!calling && Mathf.Repeat(Time.time, .6f) < .3f ? "_" : " "), White, 2);
+                    if (calling) h.TextC(c, 140, "CALLING" + new string('.', 1 + (int)(Time.time * 2) % 3), Amber); else { if (Button(h, c - 45, 138, "PASTE")) roomCode = RelayLink.CleanCode(GUIUtility.systemCopyBuffer); if (Button(h, c + 45, 138, "CONNECT", roomCode.Length >= 6) || Inp.RawDown(Key.Enter) && roomCode.Length > 0) JoinRoom(roomCode); }
+                    h.TextC(c, 172, notice, Red); if (Button(h, c, 206, "BACK")) OpenMenu(); break;
                 case Screen_.Join:
+                    if (finder == null && dev == null) finder = NetLink.Listen();
                     foreach (char ch in Inp.Typed) if (address.Length < 40 && (char.IsLetterOrDigit(ch) || ch == '.' || ch == ':' || ch == '-')) address += ch; if (Inp.RawDown(Key.Backspace) && address.Length > 0) address = address.Substring(0, address.Length - 1);
-                    h.Shade(c - 140, 40, 280, 190, Black, .7f); h.TextC(c, 52, "JOIN A DIVE", Amber, 2); h.TextC(c, 82, "TYPE YOUR PARTNER'S ADDRESS", Dim); h.Box(c - 100, 94, 200, 17, Dim); h.TextC(c, 99, address + (Mathf.Repeat(Time.time, .6f) < .3f ? "_" : " "), White); if ((Button(h, c, 124, "CONNECT") || Inp.RawDown(Key.Enter)) && address.Length > 0 && net == null) { PeerReady = false; JoinHost(address); }
+                    h.Shade(c - 140, 40, 280, 190, Black, .7f); h.TextC(c, 48, "SAME NETWORK", Amber, 2); if (Button(h, c, 68, "HOST ON THIS NETWORK")) { HostLobby(hostRole); break; } h.TextC(c, 84, "OR TYPE YOUR PARTNER'S ADDRESS", Dim); h.Box(c - 100, 94, 200, 17, Dim); h.TextC(c, 99, address + (Mathf.Repeat(Time.time, .6f) < .3f ? "_" : " "), White); if ((Button(h, c, 124, "CONNECT") || Inp.RawDown(Key.Enter)) && address.Length > 0 && net == null) { PeerReady = false; JoinHost(address); }
                     if (finder?.Found != null) { h.TextC(c, 148, "HEARD ON YOUR NETWORK:", Dim); if (Button(h, c, 162, finder.Found) && net == null) { PeerReady = false; JoinHost(finder.Found); } } else h.TextC(c, 152, "LISTENING FOR HOSTS ON YOUR NETWORK...", Dim); h.TextC(c, 186, notice.Length > 44 ? notice.Substring(0, 44) : notice, Red); if (Button(h, c, 210, "BACK")) { finder?.Dispose(); finder = null; OpenMenu(); } break;
                 case Screen_.Lobby:
                     bool host = net != null && net.IsHost, ready = PeerReady && HasPeer; h.Shade(c - 170, 16, 340, 240, Black, .7f); h.TextC(c, 26, "PRE-DIVE", Amber, 2); var mine = host ? hostRole : hostRole == Role.Pilot ? Role.Operator : Role.Pilot; h.TextC(c, 50, "YOUR SEAT", Dim); if (host) { if (Button(h, c - 56, 64, "PILOT (BELOW)", true, hostRole == Role.Pilot)) { hostRole = Role.Pilot; SendLobby(); } if (Button(h, c + 62, 64, "OPERATOR (TOPSIDE)", true, hostRole == Role.Operator)) { hostRole = Role.Operator; SendLobby(); } } else h.TextC(c, 64, mine == Role.Pilot ? "PILOT (BELOW)" : "OPERATOR (TOPSIDE)", White);
                     h.TextC(c, 88, "CONTRACT", Dim); if (host) { for (int i = 0; i < 3; i++) if (Button(h, c, 102 + i * 16, contracts[i], true, difficulty == i)) { difficulty = i; SendLobby(); } } else h.TextC(c, 118, contracts[difficulty], White);
-                    if (host) { if (ready) { h.TextC(c, 160, "PARTNER ON THE LINE", Amber); } else { h.TextC(c, 158, "WAITING FOR A PARTNER. YOUR ADDRESS:", Dim); var ips = addresses ??= NetLink.LocalAddresses(); for (int i = 0; i < Mathf.Min(3, ips.Count); i++) h.TextC(c, 171 + i * 10, ips[i], White); } h.TextC(c, 204, "PORT 47777 TCP", Dim); if (Button(h, c, 220, "DIVE", ready)) { StartAsHost(UnityEngine.Random.Range(1, 1 << 30)); return; } } else h.TextC(c, 170, "WAITING FOR THE HOST TO RELEASE THE CLAMPS", Dim); if (Button(h, c, 240, "LEAVE")) OpenMenu(); break;
+                    if (host) { if (ready) { h.TextC(c, 160, "PARTNER ON THE LINE", Amber); } else if (net is RelayLink) {
+                            string rc = net.Code; if (rc == null) h.TextC(c, 172, "OPENING A ROOM" + new string('.', 1 + (int)(Time.time * 2) % 3), Dim); else { h.TextC(c, 153, "ROOM CODE - SEND IT TO YOUR PARTNER", Dim); h.TextC(c, 164, rc, Amber, 3); if (Button(h, c, 194, Time.time < copiedUntil ? "COPIED" : "COPY CODE")) { GUIUtility.systemCopyBuffer = rc; copiedUntil = Time.time + 2; } } } else { h.TextC(c, 158, "WAITING FOR A PARTNER. YOUR ADDRESS:", Dim); var ips = addresses ??= NetLink.LocalAddresses(); for (int i = 0; i < Mathf.Min(3, ips.Count); i++) h.TextC(c, 171 + i * 10, ips[i], White); h.TextC(c, 204, "PORT 47777 TCP", Dim); } if (Button(h, c, 220, "DIVE", ready)) { StartAsHost(UnityEngine.Random.Range(1, 1 << 30)); return; } } else h.TextC(c, 170, "WAITING FOR THE HOST TO RELEASE THE CLAMPS", Dim); if (Button(h, c, 240, "LEAVE")) OpenMenu(); break;
             }
         }
-        List<string> addresses;
+        List<string> addresses; float copiedUntil;
 
         void DrawReport()
         {

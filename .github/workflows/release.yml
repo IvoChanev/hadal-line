@@ -1,0 +1,21 @@
+# Pushing a tag such as v0.3 publishes a release.
+# The matching HadalLine-v0.3.zip and NOTES-v0.3.md must already be on the builds branch.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the build
+        uses: actions/checkout@v4
+        with:
+          ref: builds
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" "HadalLine-$TAG.zip" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "$TAG" --notes-file "NOTES-$TAG.md"

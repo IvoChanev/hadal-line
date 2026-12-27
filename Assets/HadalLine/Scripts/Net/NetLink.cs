@@ -9,24 +9,20 @@ using System.Threading;
 
 namespace HadalLine
 {
-    public enum Msg : byte { Hello, Full, Lobby, Start, State, Event, Pilot, Operator, Command, Voice, ToLobby, Beat }
-
     /// <summary>
-    /// The line between the two players: one TCP connection, length-prefixed packets, reader and writer threads.
+    /// Direct line for the same network: one TCP connection, length-prefixed packets, reader and writer threads.
     /// The host decides everything; the guest only ever sends its own inputs.
     /// </summary>
-    public sealed class NetLink : IDisposable
+    public sealed class NetLink : Link
     {
         public static int Port = 47777; // tests move this
-        public const int BeaconPort = 47778, MaxPacket = 32 * 1024, Version = 1; const string Beacon = "HADAL-LINE/1";
-        public struct Packet { public Msg Type; public byte[] Data; }
+        public const int BeaconPort = 47778, MaxPacket = 32 * 1024; const string Beacon = "HADAL-LINE/1";
 
         TcpListener listener; TcpClient peer; NetworkStream stream; Thread readT, writeT, acceptT; UdpClient udp; volatile bool closed; BlockingCollection<byte[]> outbox; long lastHeard;
-        public readonly ConcurrentQueue<Packet> Inbox = new ConcurrentQueue<Packet>(); public readonly bool IsHost;
-        public volatile bool Connected; public volatile string Error; public volatile string Found; // LAN host spotted by its beacon
-        public float SilentFor => Connected ? (Environment.TickCount64Safe() - Interlocked.Read(ref lastHeard)) / 1000f : 0;
+        public volatile string Found; // LAN host spotted by its beacon
+        public override float SilentFor => Connected ? (Environment.TickCount64Safe() - Interlocked.Read(ref lastHeard)) / 1000f : 0;
 
-        NetLink(bool host) { IsHost = host; }
+        NetLink(bool host) : base(host) { }
 
         public static NetLink Host(bool loopbackOnly = false)
         {
@@ -103,13 +99,13 @@ namespace HadalLine
         {
             using (var ms = new MemoryStream()) using (var w = new BinaryWriter(ms)) { w.Write(0); w.Write((byte)t); fill?.Invoke(w); w.Flush(); var b = ms.ToArray(); int len = b.Length - 4; b[0] = (byte)len; b[1] = (byte)(len >> 8); b[2] = (byte)(len >> 16); b[3] = (byte)(len >> 24); return b; }
         }
-        public void Send(Msg t, Action<BinaryWriter> fill = null, bool droppable = false)
+        public override void Send(Msg t, Action<BinaryWriter> fill = null, bool droppable = false)
         {
             var q = outbox; if (!Connected || q == null || q.IsAddingCompleted) return; if (droppable && q.Count > 20) return; // never let old snapshots pile up behind a slow link
             try { q.TryAdd(Frame(t, fill)); } catch (InvalidOperationException) { }
         }
-        public void Kick() { var p = peer; if (p != null) Drop(p); }
-        public void Dispose() { closed = true; Connected = false; try { listener?.Stop(); } catch { } try { udp?.Close(); } catch { } try { peer?.Close(); } catch { } try { outbox?.CompleteAdding(); } catch { } }
+        public override void Kick() { var p = peer; if (p != null) Drop(p); }
+        public override void Dispose() { closed = true; Connected = false; try { listener?.Stop(); } catch { } try { udp?.Close(); } catch { } try { peer?.Close(); } catch { } try { outbox?.CompleteAdding(); } catch { } }
 
         public static List<string> LocalAddresses()
         {

@@ -18,6 +18,7 @@ namespace HadalLine
         public static bool Hold => !Locked && Mouse.current != null && Mouse.current.leftButton.isPressed;
         public static bool Zoom => !Locked && Mouse.current != null && Mouse.current.rightButton.isPressed; public static bool ZoomDown => !Locked && Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame;
         public static Vector2 MousePos => Mouse.current == null ? Vector2.zero : Mouse.current.position.ReadValue();
+        public static bool PasteDown => Keyboard.current != null && Keyboard.current.ctrlKey.isPressed && RawDown(Key.V);
         public static int Digit() { for (int i = 0; i < 10; i++) if (Down(i == 0 ? Key.Digit0 : Key.Digit1 + (i - 1)) || Down(Key.Numpad0 + i)) return i; return -1; }
         static void OnText(char c) { if (c >= 32 && c < 127) Typed += c; }
         public static void Hook() { if (Keyboard.current == hooked) return; if (hooked != null) hooked.onTextInput -= OnText; hooked = Keyboard.current; if (hooked != null) hooked.onTextInput += OnText; }
